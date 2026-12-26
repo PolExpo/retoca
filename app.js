@@ -1,35 +1,34 @@
-import { crearMotor, NEUTRO } from './motor.js';
+import { crearMotor, AJUSTES0 } from './motor.js';
+import { CAMARAS } from './camaras.js';
+import { LUCES, pedirLuz, aplicarLuz, parametros } from './luces.js';
 
 const $ = id => document.getElementById(id);
-const ESTILOS = [
-  ['Original', {}],
-  ['Noche con flash', { noche: 1, flash: .85, sombra: 1, luces: .12, calidez: .1, viveza: .12, contraste: .12, grano: .12 }],
-  ['Noche cálida', { noche: .95, flash: .65, sombra: .6, luces: .75, calidez: .2, viveza: .1, grano: .1 }],
-  ['Día bonito', { brillo: .22, cielo: .8, viveza: .35, contraste: .15, calidez: .08, flash: .15 }],
-  ['Atardecer', { brillo: -.02, calidez: 1, luces: .55, viveza: .4, contraste: .2, flash: .12 }],
-  ['Fondo suave', { borroso: .7, brillo: .1, viveza: .1, flash: .1 }],
-  ['Cámara antigua', { grano: .4, calidez: .4, contraste: -.2, viveza: -.08, flash: .4, brillo: .08 }],
-  ['Blanco y negro', { byn: 1, contraste: .35, grano: .25, flash: .15 }],
+const AJUSTES = [['brillo', 'Brillo', -1], ['sombras', 'Aclarar sombras', -1], ['luces', 'Suavizar luces', 0], ['contraste', 'Contraste', -1], ['calidez', 'Frío o cálido', -1], ['viveza', 'Viveza', -1], ['nitidez', 'Detalle', 0]];
+const CALIDADES = [
+  ['Rápida', 'Para enviar por WhatsApp', { lado: 576, tam: 2048 }],
+  ['Alta', 'Para casi todo', { lado: 960, tam: 3072 }],
+  ['Máxima', 'Para imprimir. Tarda más', { lado: 1440, tam: 3072 }],
 ];
-const AJUSTES = {
-  luz: [['brillo', 'Brillo', -1], ['flash', 'Flash', 0], ['sombra', 'Sombra detrás', 0]],
-  ambiente: [['noche', 'De noche', 0], ['luces', 'Luces cálidas', 0], ['cielo', 'Cielo azul', 0], ['borroso', 'Fondo borroso', 0]],
-  color: [['calidez', 'Frío o cálido', -1], ['viveza', 'Viveza', -1], ['contraste', 'Contraste', -1], ['grano', 'Grano antiguo', 0]],
-};
+const NADA = Object.freeze({ luz: null, version: 1, fLuz: 1, camara: null, fCam: 1, fecha: false, aj: AJUSTES0 });
+
+// La clave de la familia viaja en el enlace (#c=…) y se recuerda en el móvil
+let clave = new URLSearchParams(location.hash.slice(1)).get('c') || '';
+try { if (clave) localStorage.setItem('clave', clave); else clave = localStorage.getItem('clave') || ''; } catch { /* modo privado */ }
 
 let motor = crearMotor($('lienzo'));
-let base = null;            // foto a tamaño completo (canvas), ya con lo borrado
-let original = null;        // copia sin tocar, para «Ver antes»
-let analisis = null, p = { ...NEUTRO }, firme = p, historia = [], pestana = 'estilos';
-let turno = 0, ocupado = false, verAntes = false, trazos = false, pincel = 1, urlFinal = null, archivoFinal = null;
+let base = null;            // foto a tamaño completo (canvas), con lo borrado y la calidad mejorada
+let original = null;        // la foto tal como llegó, para comparar
+let fechaFoto = null, silueta = null, buscando = null, p = NADA, firme = p, historia = [], pestana = 'luz';
+let turno = 0, ocupado = false, trazos = false, pincel = 1, urlFinal = null, archivoFinal = null, comparar = null;
+let capas = new Map(), capaPuesta = null; // luces ya pedidas para esta foto
+const vista = { s: 1, x: 0, y: 0 };
 
 /* ---------- segundo plano ---------- */
-const espera = new Map(); let nId = 0, obrero = null, fase = null, progreso = null;
+const espera = new Map(); let nId = 0, obrero = null;
 function arrancar() {
   obrero = new Worker('ia.js', { type: 'module' });
   obrero.onmessage = ({ data }) => {
-    if (data.fase) { fase = data.fase; pintarEstado(); }
-    else if (data.progreso != null) { progreso = data.progreso; pintarEstado(); }
+    if (data.progreso != null) { if (ocupado) estado('Preparando, solo la primera vez', data.progreso); }
     else if (data.progresoBorrar != null) { if (ocupado) estado('Preparando el borrador, solo la primera vez', data.progresoBorrar); }
     else { const e = espera.get(data.id); espera.delete(data.id); data.error ? e?.no(new Error(data.error)) : e?.si(data.r); }
   };
@@ -40,24 +39,23 @@ function pedir(op, datos = {}, mover = []) {
   return new Promise((si, no) => { const id = ++nId; espera.set(id, { si, no }); obrero.postMessage({ id, op, ...datos }, mover); });
 }
 let preparado = null;
-const preparar = () => preparado ??= pedir('preparar').then(() => { progreso = null; $('aviso-descarga').hidden = true; }, e => { preparado = null; progreso = null; throw e; });
+const preparar = () => preparado ??= pedir('preparar').then(() => { $('aviso-descarga').hidden = true; if (ocupado) estado('Colocando la luz…'); }, e => { preparado = null; throw e; });
 
-function estado(texto, v) {
-  $('estado').hidden = !texto; if (!texto) return;
-  $('estado-texto').textContent = texto;
+let tEstado;
+function estado(texto, v, parar) {
+  clearInterval(tEstado); $('estado').hidden = !texto; if (!texto) return;
+  if (Array.isArray(texto)) { let i = 0; $('estado-texto').textContent = texto[0]; tEstado = setInterval(() => { $('estado-texto').textContent = texto[i = Math.min(i + 1, texto.length - 1)]; }, 3500); }
+  else $('estado-texto').textContent = texto;
   if (v == null) $('barra').removeAttribute('value'); else $('barra').value = v;
-}
-let analizando = false, enSilencio = false;
-function pintarEstado() {
-  if (!analizando || ocupado || enSilencio) return;
-  if (progreso != null) estado('Preparando, solo la primera vez', progreso);
-  else estado(fase === 'fondo' ? 'Mirando el fondo de la foto…' : 'Buscando a la persona…');
+  $('parar').hidden = !parar; $('parar').onclick = parar || null;
 }
 let tMensaje;
-function avisar(t) { const m = $('mensaje'); m.textContent = t; m.hidden = false; clearTimeout(tMensaje); tMensaje = setTimeout(() => m.hidden = true, 5000); }
+function avisar(t) { const m = $('mensaje'); m.textContent = t; m.hidden = false; clearTimeout(tMensaje); tMensaje = setTimeout(() => m.hidden = true, 6000); }
+function ocupar(v) { ocupado = v; $('editor').classList.toggle('ocupado', v); for (const b of ['guardar', 'otra']) $(b).disabled = v; $('deshacer').disabled = v || !historia.length; if (!v) estado(null); }
 
 /* ---------- foto ---------- */
 const lienzo = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h });
+const copia = (o, w = o.width, h = o.height) => { const c = lienzo(w, h), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(o, 0, 0, w, h); return c; };
 async function abrir(archivo) {
   if (!archivo) return;
   const url = URL.createObjectURL(archivo), img = new Image();
@@ -65,34 +63,74 @@ async function abrir(archivo) {
   catch { avisar('No he podido abrir esa foto. Prueba con otra.'); return; }
   finally { URL.revokeObjectURL(url); }
   const k = Math.min(1, motor.maximo / Math.max(img.naturalWidth, img.naturalHeight));
-  const w = Math.round(img.naturalWidth * k), h = Math.round(img.naturalHeight * k);
-  base = lienzo(w, h);
-  const x = base.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, w, h);
-  original = null; analisis = null; historia = []; p = { ...NEUTRO }; firme = p; verAntes = false; $('antes').setAttribute('aria-pressed', false); $('antes').textContent = 'Ver antes';
-  motor.foto(base); motor.mapa(null);
-  $('inicio').hidden = $('listo').hidden = true; $('editor').hidden = false;
-  $('deshacer').disabled = true;
-  abrirPestana('estilos'); ajustarMarco();
-  analizar();
+  base = copia(img, Math.round(img.naturalWidth * k), Math.round(img.naturalHeight * k)); original = copia(base);
+  fechaFoto = new Date(archivo.lastModified || Date.now()); turno++;
+  silueta = null; historia = []; capas = new Map(); capaPuesta = null; p = firme = NADA; ponerComparar(null); centrar();
+  motor.foto(base); motor.masc(null); motor.luz(null); motor.deco(null);
+  $('inicio').hidden = $('listo').hidden = true; $('editor').hidden = false; ocupar(false);
+  abrirPestana(clave ? 'luz' : 'camara'); ajustarMarco(); buscarPersona().catch(() => {});
 }
-async function analizar(silencioso) {
-  const mio = ++turno; analizando = true; enSilencio = !!silencioso; fase = null; pintarEstado();
-  try {
+function buscarPersona() { // en silencio: solo hace falta para las luces
+  const mio = turno;
+  return buscando = (async () => {
     await preparar();
-    if (mio !== turno) return;
-    const k = Math.min(1, 1100 / Math.max(base.width, base.height));
-    const c = lienzo(Math.round(base.width * k), Math.round(base.height * k)), x = c.getContext('2d');
-    x.imageSmoothingQuality = 'high'; x.drawImage(base, 0, 0, c.width, c.height);
-    const bitmap = await createImageBitmap(c);
+    const k = Math.min(1, 1100 / Math.max(base.width, base.height)), bitmap = await createImageBitmap(copia(base, Math.round(base.width * k), Math.round(base.height * k)));
     const r = await pedir('analizar', { bitmap }, [bitmap]);
-    if (mio !== turno) return;
-    analisis = r; motor.mapa(r);
-  } catch (e) {
-    if (mio !== turno) return;
-    console.error(e); avisar(navigator.onLine === false ? 'La primera vez hace falta internet. Conéctate y vuelve a elegir la foto.' : 'No he podido preparar el fondo de la foto. Los colores sí funcionan.');
-  } finally {
-    if (mio === turno) { analizando = false; if (!ocupado) estado(null); pintar(); miniaturas(); }
+    if (mio === turno) { silueta = r; motor.masc(r); }
+    return r;
+  })();
+}
+
+const persona = async () => silueta || await buscando?.catch(() => null) || buscarPersona();
+
+/* ---------- luces ---------- */
+const FALLOS = {
+  clave: 'Este enlace no tiene permiso para las luces. Ábrelo con el enlace completo que te enviaron.',
+  cuota: 'Por hoy se han acabado las luces gratis. Vuelven mañana. Lo demás funciona igual.',
+  rechazo: 'La IA no ha querido usar esta luz con esta foto. Prueba con otra.',
+  red: 'Para las luces hace falta internet. Conéctate y prueba otra vez.',
+  lenta: 'Ahora mismo va muy lento. Prueba dentro de un rato.',
+  espera: 'Hay muchas peticiones a la vez. Prueba dentro de un minuto.',
+};
+let permiso = false; try { permiso = localStorage.getItem('permiso') === '1'; } catch { /* modo privado */ }
+function pedirPermiso() {
+  if (permiso) return Promise.resolve(true);
+  return new Promise(si => { const d = $('permiso'); d.returnValue = ''; d.onclose = () => { const v = d.returnValue === 'si'; if (v) { permiso = true; try { localStorage.setItem('permiso', '1'); } catch { /* */ } } si(v); }; d.showModal(); });
+}
+async function ponerLuz(id, version = 1) {
+  if (ocupado) return;
+  if (!id) return cambiar({ ...p, luz: null });
+  const llave = id + version, L = LUCES.find(l => l.id === id), mio = turno;
+  if (!capas.has(llave)) {
+    if (!await pedirPermiso()) return;
+    ocupar(true); estado([`${L.nombre}: preparando la luz…`, 'Calculando sombras…', 'Colocándola en tu foto…', 'Ya casi está…']);
+    try {
+      const [img, masc] = await Promise.all([pedirLuz(base, id, 6 + version, clave), persona()]);
+      const c = await aplicarLuz(base, img, masc, L, pedir);
+      if (mio !== turno) return;
+      if (capas.size > 5) for (const k of capas.keys()) if (k !== p.luz + p.version) { capas.delete(k); break; }
+      capas.set(llave, { c, img });
+    } catch (e) { console.error(e); if (mio === turno) avisar(FALLOS[e.tipo] || 'No he podido poner esa luz. Prueba otra vez.'); ocupar(false); return; }
+    ocupar(false);
   }
+  cambiar({ ...p, luz: id, version, fLuz: p.luz === id ? p.fLuz : 1 }); if (pestana === 'camara') miniaturas();
+}
+function escena(q, sinMarco) { // de lo elegido a lo que entiende el motor
+  const llave = q.luz && q.luz + q.version, capa = capas.get(llave), L = capa && LUCES.find(l => l.id === q.luz);
+  if (capa && capaPuesta !== llave) { motor.luz(capa.c, capa.img); capaPuesta = llave; }
+  const cam = CAMARAS.find(c => c.id === q.camara)?.p;
+  return { luz: L ? { ...parametros(L), fuerza: q.fLuz } : { fuerza: 0 }, camara: sinMarco && cam ? { ...cam, marco: null } : cam, fuerza: cam ? q.fCam : 0, ajustes: q.aj, sinDeco: !q.fecha || !cam };
+}
+const marcoDe = q => (pestana !== 'borrar' && CAMARAS.find(c => c.id === q.camara)?.p.marco) || [0, 0, 0, 0];
+
+function fecha() { // números naranjas, como los que grababan las cámaras en la foto
+  const W = 1024, H = Math.round(W * base.height / base.width), c = lienzo(W, H), x = c.getContext('2d'), h = Math.min(W, H) * .038, a = h * .56, g = h * .15;
+  const d = fechaFoto, t = [String(d.getFullYear()).slice(2), d.getMonth() + 1, d.getDate()], SEG = ['1110111', '0010010', '1011101', '1011011', '0111010', '1101011', '1101111', '1010010', '1111111', '1111011'];
+  const palos = [[g, 0, a - g, 0], [0, g, 0, h / 2 - g / 2], [a, g, a, h / 2 - g / 2], [g, h / 2, a - g, h / 2], [0, h / 2 + g / 2, 0, h - g], [a, h / 2 + g / 2, a, h - g], [g, h, a - g, h]];
+  let ancho = 0; const dib = []; t.forEach((n, i) => { for (const z of String(n).padStart(2, ' ')) { if (z !== ' ') dib.push([ancho, SEG[+z]]); ancho += a + g * 2.2; } if (i < 2) ancho += a * .55; });
+  x.lineCap = 'round'; const X = W - ancho - Math.min(W, H) * .06, Y = H - h - Math.min(W, H) * .07;
+  const trazar = () => { for (const [z, s] of dib) palos.forEach((q, i) => { if (s[i] === '1') { x.beginPath(); x.moveTo(X + z + q[0], Y + q[1]); x.lineTo(X + z + q[2], Y + q[3]); x.stroke(); } }); };
+  x.lineWidth = g; x.shadowColor = '#ff5a00'; x.shadowBlur = h * .5; x.strokeStyle = 'rgb(255 112 24/.9)'; trazar(); x.shadowBlur = h * .12; x.lineWidth = g * .5; x.strokeStyle = 'rgb(255 190 110/.9)'; trazar(); return c;
 }
 
 /* ---------- dibujo ---------- */
@@ -100,89 +138,161 @@ let cola = 0;
 function pintar() { cola ||= requestAnimationFrame(() => { cola = 0; dibujar(); }); }
 function dibujar() {
   if (!base || $('editor').hidden) return;
-  const m = $('marco'), d = Math.min(devicePixelRatio || 1, 2.5), w = Math.min(base.width, Math.round(m.clientWidth * d), 1500), h = Math.round(w * base.height / base.width);
+  const k = marcoDe(p), d = Math.min(devicePixelRatio || 1, 2.5) * vista.s, w = Math.round(Math.min(base.width, $('marco').clientWidth * (1 - k[0] - k[2]) * d, vista.s > 1 ? 2200 : 1400));
   if (w < 2) return;
-  motor.pintar(verAntes ? NEUTRO : p, w, h);
+  motor.pintar(escena(p, pestana === 'borrar'), w, Math.round(w * base.height / base.width));
 }
 function ajustarMarco() {
   if (!base || $('editor').hidden) return;
-  const e = $('escena'), W = e.clientWidth, H = e.clientHeight, k = Math.min(W / base.width, H / base.height);
-  const m = $('marco'), w = Math.floor(base.width * k), h = Math.floor(base.height * k);
-  if (m.clientWidth !== w || m.clientHeight !== h) { m.style.width = w + 'px'; m.style.height = h + 'px'; limpiarTrazos(); }
-  pintar();
+  const k = marcoDe(p), a = base.width / (1 - k[0] - k[2]), b = base.height / (1 - k[1] - k[3]), e = $('escena'), z = Math.min(e.clientWidth / a, e.clientHeight / b);
+  const m = $('marco'), w = Math.floor(a * z), h = Math.floor(b * z);
+  if (m.clientWidth !== w || m.clientHeight !== h) { m.style.width = w + 'px'; m.style.height = h + 'px'; Object.assign($('previa').style, { left: k[0] * 100 + '%', top: k[1] * 100 + '%', width: (1 - k[0] - k[2]) * 100 + '%', height: (1 - k[1] - k[3]) * 100 + '%' }); limpiarTrazos(); }
+  if (comparar != null) ponerComparar(comparar); pintar();
 }
 new ResizeObserver(ajustarMarco).observe($('escena'));
 
-function miniaturas() {
-  const cs = [...document.querySelectorAll('.estilo canvas')]; if (!cs.length || !base) return;
-  const w = 216, k = Math.max(w / base.width, 270 / base.height), W = Math.round(base.width * k), H = Math.round(base.height * k);
-  cs.forEach((c, i) => {
-    motor.pintar({ ...NEUTRO, ...ESTILOS[i][1] }, W, H);
-    c.width = w; c.height = 270; c.getContext('2d').drawImage($('lienzo'), (W - w) / 2, (H - 270) * .3, w, 270, 0, 0, w, 270);
-  });
-  dibujar();
+let tandaMini = 0;
+async function miniaturas() { // cada cámara, probada con la foto de la persona
+  const cs = [...document.querySelectorAll('.tira[data-c] canvas')], mia = ++tandaMini; if (!cs.length || !base) return;
+  const w = 176, h = 220, k = Math.max(w / base.width, h / base.height), W = Math.round(base.width * k), H = Math.round(base.height * k);
+  for (const c of cs) {
+    const id = c.parentNode.dataset.c;
+    motor.pintar(escena({ ...p, camara: id || null, fCam: 1, fecha: false }, true), W, H);
+    c.width = w; c.height = h; c.getContext('2d').drawImage($('lienzo'), (W - w) / 2, (H - h) * .3, w, h, 0, 0, w, h);
+    dibujar(); await new Promise(r => setTimeout(r)); if (mia !== tandaMini) return;
+  }
 }
 
+/* ---------- acercar con los dedos ---------- */
+const dedos = new Map(); let gesto = null, ultToque = 0;
+function centrar() { vista.s = 1; vista.x = vista.y = 0; mover(); }
+function mover() {
+  const m = $('marco'), e = $('escena'), mx = Math.max(0, (m.clientWidth * vista.s - e.clientWidth) / 2), my = Math.max(0, (m.clientHeight * vista.s - e.clientHeight) / 2);
+  vista.x = Math.max(-mx, Math.min(mx, vista.x)); vista.y = Math.max(-my, Math.min(my, vista.y));
+  m.style.transform = vista.s > 1 ? `translate(${vista.x}px,${vista.y}px) scale(${vista.s})` : ''; $('escena').style.setProperty('--z', 1 / vista.s);
+}
+function acercar(s, cx, cy) { // manteniendo quieto el punto que se toca
+  const r = $('escena').getBoundingClientRect(), x = cx - r.left - r.width / 2, y = cy - r.top - r.height / 2, n = Math.max(1, Math.min(6, s)), k = n / vista.s;
+  vista.x = x - (x - vista.x) * k; vista.y = y - (y - vista.y) * k; vista.s = n; mover(); pintar();
+}
+$('escena').onpointerdown = e => {
+  if (e.target.closest('button') || pestana === 'borrar') return;
+  dedos.set(e.pointerId, e); $('escena').setPointerCapture(e.pointerId);
+  if (dedos.size === 1) { const doble = e.timeStamp - ultToque < 320; ultToque = e.timeStamp; if (doble && comparar == null) { vista.s > 1 ? (centrar(), pintar()) : acercar(2.6, e.clientX, e.clientY); ultToque = 0; } else if (comparar != null) cortina(e); }
+  gesto = null;
+};
+$('escena').onpointermove = e => {
+  const a = dedos.get(e.pointerId); if (!a) return; dedos.set(e.pointerId, e);
+  if (dedos.size === 2) { const [u, v] = [...dedos.values()], d = Math.hypot(u.clientX - v.clientX, u.clientY - v.clientY), cx = (u.clientX + v.clientX) / 2, cy = (u.clientY + v.clientY) / 2; if (gesto) { vista.x += cx - gesto.cx; vista.y += cy - gesto.cy; acercar(vista.s * d / gesto.d, cx, cy); } gesto = { d, cx, cy }; }
+  else if (comparar != null) cortina(e); else if (vista.s > 1) { vista.x += e.clientX - a.clientX; vista.y += e.clientY - a.clientY; mover(); }
+};
+$('escena').onpointerup = $('escena').onpointercancel = e => { dedos.delete(e.pointerId); gesto = null; };
+$('escena').addEventListener('wheel', e => { if (pestana === 'borrar') return; e.preventDefault(); acercar(vista.s * Math.exp(-e.deltaY / 400), e.clientX, e.clientY); }, { passive: false });
+
+/* ---------- comparar con la original ---------- */
+function ponerComparar(v) {
+  comparar = v; const si = v != null, c = $('previa'); c.hidden = $('cortina').hidden = !si; $('antes').setAttribute('aria-pressed', si); $('antes').textContent = si ? 'Dejar de comparar' : 'Comparar';
+  if (!si) return; const w = Math.min(original.width, 1600); if (c.width !== w || c.dataset.t !== String(turno)) { const o = copia(original, w, Math.round(w * original.height / original.width)); c.width = o.width; c.height = o.height; c.getContext('2d').drawImage(o, 0, 0); c.dataset.t = turno; }
+  c.style.clipPath = `inset(0 ${100 - v * 100}% 0 0)`; const k = marcoDe(p); $('cortina').style.left = (k[0] + v * (1 - k[0] - k[2])) * 100 + '%';
+}
+function cortina(e) { const r = $('previa').getBoundingClientRect(); ponerComparar(Math.max(.02, Math.min(.98, (e.clientX - r.left) / r.width))); }
+
 /* ---------- panel ---------- */
-const crea = (t, props = {}, ...hijos) => { const e = Object.assign(document.createElement(t), props); e.append(...hijos); return e; };
+const crea = (t, props = {}, ...hijos) => { const { data, ...o } = props, e = Object.assign(document.createElement(t), o); Object.assign(e.dataset, data); e.append(...hijos); return e; };
 function abrirPestana(t) {
   pestana = t;
   for (const b of $('pestanas').children) b.setAttribute('aria-selected', b.dataset.t === t);
-  $('pintura').hidden = t !== 'borrar'; $('antes').hidden = t === 'borrar'; if (t === 'borrar') ponerAntes(false);
-  limpiarTrazos(); montarPanel();
+  $('pintura').hidden = t !== 'borrar'; $('antes').hidden = t === 'borrar'; if (t === 'borrar') ponerComparar(null);
+  montarPanel(); ajustarMarco();
 }
-const igual = (a, b) => Object.keys(NEUTRO).every(k => Math.abs(a[k] - b[k]) < .005);
-function montarPanel() {
-  const panel = $('panel');
-  if (pestana === 'estilos') {
-    panel.replaceChildren(crea('div', { className: 'tiras' }, ...ESTILOS.map(([n, v]) => {
-      const b = crea('button', { className: 'estilo', onclick: () => cambiar({ ...NEUTRO, ...v }) }, crea('canvas'), n);
-      return b;
-    })));
-    miniaturas(); marcar();
-  } else if (pestana === 'borrar') {
-    panel.replaceChildren(crea('div', { className: 'borrador' },
+const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const llevar = b => b?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+function mando(texto, leer, poner) { // deslizador de intensidad
+  const r = crea('input', { type: 'range', min: 0, max: 1, step: .01 }); r.leer = leer; r.oninput = () => { p = poner(+r.value); relleno(r); pintar(); }; r.onchange = apuntar;
+  return crea('label', { className: 'mando' }, crea('span', { textContent: texto }), r);
+}
+const PANELES = {
+  luz() {
+    if (!clave) return [crea('p', { className: 'nota', textContent: FALLOS.clave })];
+    return [
+      crea('div', { className: 'tiras' }, ...[{ id: '', nombre: 'Original' }, ...LUCES].map(l => crea('button', { className: 'tira', data: { l: l.id }, onclick: e => { llevar(e.currentTarget); ponerLuz(l.id, p.luz === l.id ? p.version : 1); } },
+        l.id ? crea('img', { src: `luces/${l.id}.jpg`, alt: '', width: 176, height: 220 }) : mini(), l.nombre))),
+      crea('div', { className: 'pie', data: { si: 'luz' } }, mando('Intensidad', () => p.fLuz, v => ({ ...p, fLuz: v })), crea('button', { className: 'suave', textContent: 'Otra versión', onclick: () => ponerLuz(p.luz, p.version % 4 + 1) })),
+      crea('p', { className: 'pie nota', data: { no: 'luz' }, textContent: 'Toca una luz. Tarda unos segundos.' })];
+  },
+  camara() {
+    return [
+      crea('div', { className: 'tiras' }, ...[{ id: '', nombre: 'Tu móvil' }, ...CAMARAS].map(c => crea('button', { className: 'tira', data: { c: c.id }, onclick: e => { llevar(e.currentTarget); cambiar({ ...p, camara: c.id || null, fCam: 1 }); } }, crea('canvas'), c.nombre))),
+      crea('div', { className: 'pie', data: { si: 'camara' } }, mando('Intensidad', () => p.fCam, v => ({ ...p, fCam: v })), crea('button', { id: 'fecha', className: 'suave', textContent: 'Fecha', onclick: () => cambiar({ ...p, fecha: !p.fecha }) })),
+      crea('p', { className: 'pie nota', data: { no: 'camara' }, textContent: 'Elige con qué cámara se hizo la foto.' })];
+  },
+  calidad() {
+    return [crea('div', { className: 'calidades' }, crea('p', { textContent: 'Más nitidez y detalle. Ideal para fotos borrosas, antiguas o recibidas por WhatsApp.' }),
+      ...CALIDADES.map(([n, t, o]) => crea('button', { className: 'calidad', onclick: () => mejorar(o) }, crea('strong', { textContent: n }), crea('span', { textContent: t }))))];
+  },
+  borrar() {
+    return [crea('div', { className: 'borrador' },
       crea('p', { textContent: 'Pinta con el dedo encima de lo que quieras quitar.' }),
       crea('div', { className: 'fila', role: 'group', ariaLabel: 'Tamaño del pincel' }, ...['Fino', 'Medio', 'Grueso'].map((n, i) =>
         crea('button', { className: 'pincel', textContent: n, ariaPressed: String(i === pincel), onclick: e => { pincel = i; [...e.currentTarget.parentNode.children].forEach((b, j) => b.setAttribute('aria-pressed', j === i)); } }))),
-      crea('button', { id: 'quitar', className: 'principal', textContent: 'Borrar lo pintado', disabled: !trazos || ocupado, onclick: quitar })));
-  } else {
-    panel.replaceChildren(crea('div', { className: 'ajustes' }, ...AJUSTES[pestana].map(([k, n, min]) => {
-      const r = crea('input', { type: 'range', min, max: 1, step: .01 }); r.dataset.k = k;
-      r.oninput = () => { p = { ...p, [k]: Math.abs(+r.value) < .03 ? 0 : +r.value }; relleno(r); if (verAntes) ponerAntes(false); pintar(); };
-      r.onchange = () => apuntar();
+      crea('button', { id: 'quitar', className: 'principal', textContent: 'Borrar lo pintado', disabled: !trazos || ocupado, onclick: quitar }))];
+  },
+  ajustes() {
+    return [crea('div', { className: 'ajustes' }, crea('button', { className: 'suave', textContent: 'Arreglar sola', onclick: automatico }), ...AJUSTES.map(([k, n, min]) => {
+      const r = crea('input', { type: 'range', min, max: 1, step: .01 }); r.leer = () => p.aj[k];
+      r.oninput = () => { p = { ...p, aj: { ...p.aj, [k]: Math.abs(+r.value) < .03 ? 0 : +r.value } }; relleno(r); pintar(); }; r.onchange = apuntar;
       return crea('label', { className: 'ajuste' }, crea('span', { textContent: n }), r);
-    })));
-    marcar();
-  }
-}
+    }))];
+  },
+};
+function mini() { const c = lienzo(176, 220), k = Math.max(176 / base.width, 220 / base.height), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(base, (176 - base.width * k) / 2, (220 - base.height * k) * .3, base.width * k, base.height * k); return c; }
+function montarPanel() { $('panel').dataset.t = pestana; $('panel').replaceChildren(...PANELES[pestana]()); $('panel').scrollTop = 0; marcar(); if (pestana === 'camara') miniaturas(); document.querySelector('.tira[aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
 function relleno(r) {
   const f = v => `calc(15px + (100% - 30px) * ${(v - r.min) / (r.max - r.min)})`, v = +r.value;
   r.style.setProperty('--a', f(Math.min(0, v))); r.style.setProperty('--b', f(Math.max(0, v)));
 }
 function marcar() {
-  document.querySelectorAll('.estilo').forEach((b, i) => b.setAttribute('aria-pressed', igual(p, { ...NEUTRO, ...ESTILOS[i][1] })));
-  document.querySelectorAll('.ajuste input').forEach(r => { r.value = p[r.dataset.k]; relleno(r); });
+  document.querySelectorAll('.tira').forEach(b => b.setAttribute('aria-pressed', (b.dataset.l ?? b.dataset.c) === ((b.dataset.l != null ? p.luz : p.camara) || '')));
+  document.querySelectorAll('#panel input[type=range]').forEach(r => { r.value = r.leer(); relleno(r); });
+  document.querySelectorAll('.pie').forEach(e => e.hidden = e.dataset.si ? !p[e.dataset.si] : !!p[e.dataset.no]);
+  $('fecha')?.setAttribute('aria-pressed', p.fecha);
 }
 function apuntar() {
   if (igual(p, firme)) return;
   historia.push({ p: firme }); if (historia.length > 40) historia.shift();
-  firme = p; $('deshacer').disabled = false;
+  firme = p; $('deshacer').disabled = ocupado;
 }
-function cambiar(n) { p = n; apuntar(); ponerAntes(false); marcar(); pintar(); }
+function cambiar(n) { if (n.fecha && !p.fecha) motor.deco(fecha()); p = n; apuntar(); marcar(); ajustarMarco(); }
 function deshacer() {
-  const h = historia.pop(); if (!h || ocupado) return;
-  if (h.p) { p = firme = h.p; }
-  else { for (const t of h.trozos.reverse()) base.getContext('2d').putImageData(t.d, t.x, t.y); motor.foto(base); analizar(true); }
-  $('deshacer').disabled = !historia.length; ponerAntes(false); marcar(); pintar();
+  if (ocupado) return; const h = historia.pop(); if (!h) return;
+  if (h.p) p = firme = h.p;
+  if (h.base) { base = h.base; motor.foto(base); }
+  if (h.trozos) { for (const t of h.trozos.reverse()) base.getContext('2d').putImageData(t.d, t.x, t.y); motor.foto(base); }
+  if (p.luz && !capas.has(p.luz + p.version)) p = firme = { ...p, luz: null };
+  if (p.fecha) motor.deco(fecha());
+  $('deshacer').disabled = !historia.length; marcar(); ajustarMarco(); if (h.base || h.trozos) montarPanel();
+}
+function automatico() { // mira cómo está la foto y corrige lo justo
+  const c = copia(base, 96, Math.max(1, Math.round(96 * base.height / base.width))), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, l = [], col = [];
+  for (let i = 0; i < d.length; i += 4) { const a = d[i], b = d[i + 1], e = d[i + 2]; l.push((.3 * a + .59 * b + .11 * e) / 255); col.push((Math.max(a, b, e) - Math.min(a, b, e)) / 255); }
+  l.sort((a, b) => a - b); const q = x => l[Math.min(l.length - 1, l.length * x | 0)], m = q(.5), sat = col.reduce((a, b) => a + b, 0) / col.length, r = (v, a, b) => Math.round(Math.max(a, Math.min(b, v)) * 100) / 100;
+  cambiar({ ...p, aj: { ...p.aj, brillo: r((.47 - m) * .9, -.25, .45), sombras: r((.2 - q(.1)) * 2, 0, .5), luces: r((q(.95) - .86) * 3, 0, .5), contraste: r((.62 - (q(.95) - q(.05))) * .8, 0, .35), viveza: r((.32 - sat) * 1.1, .04, .35), nitidez: .18 } });
 }
 
-/* ---------- ver antes ---------- */
-function ponerAntes(v) {
-  if (v === verAntes) return;
-  verAntes = v; $('antes').setAttribute('aria-pressed', v); $('antes').textContent = v ? 'Ver después' : 'Ver antes';
-  if (original) motor.foto(v ? original : base);
-  pintar();
+/* ---------- más calidad ---------- */
+let nitidez = null;
+async function mejorar(op) {
+  if (ocupado) return;
+  let sigue = true; const mio = turno; ocupar(true); const frase = 'Sacando detalle a tu foto…', parar = () => { sigue = false; }; estado(frase, null, parar);
+  try {
+    if (!nitidez) { const [{ crearNitidez }, r] = await Promise.all([import('./nitidez.js'), fetch('modelos/nitidez.bin')]); if (!r.ok) throw new Error('descarga'); await new Promise(z => setTimeout(z, 50)); nitidez = crearNitidez(new Uint8Array(await r.arrayBuffer())); }
+    const r = await nitidez.mejorar(base, { ...op, tam: Math.min(op.tam, motor.maximo), seguir: () => sigue, avisar: v => estado(frase, v, parar) });
+    if (r && mio === turno) {
+      historia.push({ base }); const b = historia.filter(h => h.base); if (b.length > 2) historia.splice(0, historia.indexOf(b[0]) + 1);
+      base = copia(r); motor.foto(base); ajustarMarco(); ponerComparar(.5); avisar('Lista. Mueve la raya para ver la diferencia y acerca la foto con dos dedos.');
+    }
+  } catch (e) { console.error(e); nitidez?.soltar(); nitidez = null; avisar(navigator.onLine === false ? 'La primera vez hace falta internet.' : 'Este móvil no puede con esa calidad. Prueba con «Rápida».'); }
+  ocupar(false); pintar();
 }
 
 /* ---------- borrar objetos ---------- */
@@ -205,7 +315,7 @@ cp.onpointerup = cp.onpointercancel = () => ultimo = null;
 function zonas() { // separa lo pintado en manchas independientes
   const w = cp.width, h = cp.height, d = xp.getImageData(0, 0, w, h).data, m = new Uint8Array(w * h);
   let total = 0, enPersona = 0;
-  const per = i => { if (!analisis?.hay) return 0; const x = Math.min(analisis.W - 1, ((i % w) + .5) * analisis.W / w | 0), y = Math.min(analisis.H - 1, ((i / w | 0) + .5) * analisis.H / h | 0); return analisis.datos[(y * analisis.W + x) * 4 + 2]; };
+  const per = i => { if (!silueta?.hay) return 0; const x = Math.min(silueta.W - 1, ((i % w) + .5) * silueta.W / w | 0), y = Math.min(silueta.H - 1, ((i / w | 0) + .5) * silueta.H / h | 0); return silueta.masc[y * silueta.W + x] / 255; };
   for (let i = 0; i < m.length; i++) if (d[i * 4 + 3] > 60) { m[i] = 1; total++; if (per(i) > .5) enPersona++; }
   // Si casi todo lo pintado está fuera de la persona, no se la toca aunque el dedo la roce.
   if (enPersona < total * .6) for (let i = 0; i < m.length; i++) if (m[i] && per(i) > .4) m[i] = 0;
@@ -224,10 +334,9 @@ function zonas() { // separa lo pintado en manchas independientes
 async function quitar() {
   if (ocupado || !trazos) return;
   const { res, w, h, m } = zonas(); if (!res.length) { limpiarTrazos(); return; }
-  ocupado = true; const mio = base; $('quitar').disabled = $('deshacer').disabled = $('guardar').disabled = $('otra').disabled = true;
+  ocupar(true); const mio = base; $('quitar').disabled = true;
   estado('Borrando…');
   const trozos = [], x = base.getContext('2d'), k = base.width / w;
-  original ??= (() => { const c = lienzo(base.width, base.height); c.getContext('2d').drawImage(base, 0, 0); return c; })();
   const todo = lienzo(w, h); { const c = todo.getContext('2d'), d = c.createImageData(w, h); for (let i = 0; i < m.length; i++) if (m[i]) d.data[i * 4 + 3] = 255; c.putImageData(d, 0, 0); }
   try {
     for (const z of res) {
@@ -256,9 +365,13 @@ async function quitar() {
   } catch (e) {
     console.error(e); avisar(navigator.onLine === false ? 'La primera vez, borrar necesita internet.' : 'No he podido borrarlo. Prueba a pintar una zona más pequeña.');
   }
-  ocupado = false; estado(null); $('guardar').disabled = $('otra').disabled = false;
-  if (trozos.length && mio === base) { historia.push({ trozos }); while (historia.filter(t => t.trozos).length > 6) historia.shift(); motor.foto(base); analizar(true); }
-  $('deshacer').disabled = !historia.length; limpiarTrazos(); pintar();
+  if (trozos.length && mio === base) {
+    historia.push({ trozos, p }); while (historia.filter(t => t.trozos).length > 6) historia.shift();
+    motor.foto(base); capas = new Map(); capaPuesta = null; // la luz se calculó con lo que se acaba de borrar
+    if (p.luz) { p = firme = { ...p, luz: null }; avisar('Hecho. Vuelve a tocar la luz para ponerla en la foto nueva.'); }
+    buscarPersona().catch(() => {});
+  }
+  ocupar(false); limpiarTrazos(); pintar();
 }
 function suavizar(m, n, r) {
   const t = new Float32Array(n * n), o = new Float32Array(n * n), k = 2 * r + 1;
@@ -271,10 +384,10 @@ function suavizar(m, n, r) {
 const esApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 async function guardar() {
   if (ocupado) return;
-  ponerAntes(false); estado('Preparando tu foto…'); $('guardar').disabled = true;
+  ponerComparar(null); ocupar(true); estado('Preparando tu foto…');
   await new Promise(r => setTimeout(r, 60));
   try {
-    motor.pintar(p, base.width, base.height);
+    motor.pintar(escena(p), base.width, base.height);
     const blob = await new Promise(r => $('lienzo').toBlob(r, 'image/jpeg', .93));
     if (!blob) throw new Error('jpeg');
     const f = new Date(), dd = n => String(n).padStart(2, '0');
@@ -287,7 +400,7 @@ async function guardar() {
     $('descargar').hidden = esApple && !puede; $('descargar').textContent = 'Guardar en el móvil';
     $('editor').hidden = true; $('listo').hidden = false; $('listo').querySelector('h2').focus();
   } catch (e) { console.error(e); avisar('No he podido preparar la foto. Inténtalo otra vez.'); }
-  estado(null); $('guardar').disabled = false; pintar();
+  ocupar(false); pintar();
 }
 const compartir = () => navigator.share({ files: [archivoFinal] }).catch(e => { if (e.name !== 'AbortError') avisar('No se ha podido abrir el menú de compartir.'); });
 
@@ -296,7 +409,7 @@ if (!motor) { $('elegir').disabled = true; avisar('Este navegador es muy antiguo
 $('elegir').onclick = $('otra').onclick = () => { $('archivo').value = ''; $('archivo').click(); };
 $('archivo').onchange = e => abrir(e.target.files[0]);
 $('deshacer').onclick = deshacer; $('guardar').onclick = guardar;
-$('antes').onclick = () => ponerAntes(!verAntes);
+$('antes').onclick = () => ponerComparar(comparar == null ? .5 : null);
 $('volver').onclick = () => { $('listo').hidden = true; $('editor').hidden = false; ajustarMarco(); };
 $('compartir').onclick = compartir;
 $('descargar').onclick = () => {
@@ -309,11 +422,15 @@ $('pestanas').onclick = e => { const b = e.target.closest('button'); if (b && !o
 $('lienzo').addEventListener('webglcontextlost', e => e.preventDefault());
 $('lienzo').addEventListener('webglcontextrestored', () => {
   motor = crearMotor($('lienzo')); if (!base) return;
-  motor.foto(verAntes && original ? original : base); motor.mapa(analisis); pintar();
+  motor.foto(base); motor.masc(silueta); capaPuesta = null; if (p.fecha) motor.deco(fecha()); pintar();
 });
 
 if (motor) {
-  caches?.open('modelos-v1').then(c => c.keys()).then(k => { if (k.length < 2) $('aviso-descarga').hidden = false; }).catch(() => {});
+  caches?.open('modelos-v1').then(async c => { for (const k of await c.keys()) if (k.url.includes('profundidad')) c.delete(k); if (!(await c.keys()).length) $('aviso-descarga').hidden = false; }).catch(() => {});
   preparar().catch(() => {});
 }
-if ('serviceWorker' in navigator && (location.hostname !== 'localhost' || location.search.includes('sw'))) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.hostname !== 'localhost' || location.search.includes('sw'))) {
+  const habia = !!navigator.serviceWorker.controller; // versión nueva: se recarga sola si no hay ninguna foto abierta
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (habia && !base) location.reload(); });
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
