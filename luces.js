@@ -1,12 +1,12 @@
 // Las luces: qué se le pide a la IA está en el servidor (RECETAS); aquí, cómo se pasa esa luz a la foto original.
 export const LUCES = [
   { id: 'flash', nombre: 'Noche con flash', op: { nivel: -.1, soloNoche: true, tono: .5, tonoF: .45 }, luz: { curva: .75, brillo: .5, sombra: [.032, .012, .93] } },
-  { id: 'guirnalda', nombre: 'Bombillas', op: { real: .7, tono: 1, sK: 16, amp: 1 } },
-  { id: 'atardecer', nombre: 'Atardecer', op: { real: .5, tono: 1, sK: 16, amp: 1 } },
-  { id: 'azul', nombre: 'Anochecer', op: { real: .6, tono: .9, sK: 16, amp: 1 } },
+  { id: 'guirnalda', nombre: 'Bombillas', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
+  { id: 'atardecer', nombre: 'Atardecer', op: { blancos: .3, real: .5, tono: 1, sK: 16, amp: 1 } },
+  { id: 'azul', nombre: 'Anochecer', op: { blancos: .2, real: .6, tono: .9, sK: 16, amp: 1 } },
   { id: 'sol', nombre: 'Día de sol', op: { real: .6, tono: .8, sK: 16, amp: 1 } },
   { id: 'bonita', nombre: 'Luz suave', op: { fondo: .5, real: .6, tono: .8, sK: 20, amp: 1 } },
-  { id: 'farola', nombre: 'Farola', op: { real: .7, tono: 1, sK: 16, amp: 1 } },
+  { id: 'farola', nombre: 'Farola', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
   { id: 'neon', nombre: 'Neón', op: { real: .75, tono: 1, sK: 12, amp: 1 } },
 ];
 const NORMAL = { curva: .35, brillo: .25 };

@@ -21,7 +21,22 @@ export function caja(s, w, h, r) { // media en ventana (2r+1)², en dos pasadas
   }
   return o;
 }
-const suave = (s, w, h, r) => caja(caja(s, w, h, r), w, h, r);
+const suave = (s, w, h, r) => r < 20 || w < 64 || h < 64 ? caja(caja(s, w, h, r), w, h, r) : amplia(suave(reduce(s, w, h), Math.ceil(w / 4), Math.ceil(h / 4), Math.round(r / 4)), w, h);
+// Los desenfoques grandes se calculan a un cuarto de tamaño: se ve igual y tarda mucho menos
+function reduce(s, w, h) {
+  const W = Math.ceil(w / 4), H = Math.ceil(h / 4), o = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { let a = 0, n = 0; for (let j = y * 4; j < Math.min(h, y * 4 + 4); j++) for (let i = x * 4; i < Math.min(w, x * 4 + 4); i++) { a += s[j * w + i]; n++; } o[y * W + x] = a / n; }
+  return o;
+}
+function amplia(s, w, h) {
+  const W = Math.ceil(w / 4), H = Math.ceil(h / 4), o = new Float32Array(w * h), X = new Int32Array(w), T = new Float32Array(w);
+  for (let x = 0; x < w; x++) { const f = Math.max(0, Math.min(W - 1.001, (x + .5) / 4 - .5)); X[x] = f; T[x] = f - X[x]; }
+  for (let y = 0; y < h; y++) {
+    const f = Math.max(0, Math.min(H - 1.001, (y + .5) / 4 - .5)), a = (f | 0) * W, u = f - (f | 0), b = a + W;
+    for (let x = 0; x < w; x++) { const i = X[x], t = T[x]; o[y * w + x] = (s[a + i] * (1 - t) + s[a + i + 1] * t) * (1 - u) + (s[b + i] * (1 - t) + s[b + i + 1] * t) * u; }
+  }
+  return o;
+}
 
 function mediana(s, w, h, r, lo, hi, val) { // mediana con histograma deslizante; ignora donde val < .5
   const B = 256, k = (B - 1) / (hi - lo), q = new Uint8Array(w * h), o = new Float32Array(w * h);
@@ -78,8 +93,8 @@ export function bordes(o, P, w, h, r = 9) {
 }
 
 export function pasarLuz(O, A, P, w, h, op = {}, PA = null) { // PA: silueta de la persona en la foto de la IA
-  // cara: claridad final de la persona; real: cuanto manda la IA en ella; tono y sK: color de la luz; nivel: cuánto cambia la claridad de lo que queda iluminado en el fondo; soloNoche: usar el fondo de la IA solo donde queda a oscuras; fondo: cuánto cambia el fondo (por debajo de 1 se queda siempre el original)
-  const { cara = .1, real = 0, tono = .8, sP = 9, sK = 45, amp = .7, sF = 1, tonoF = 1, nivel = null, soloNoche = false, fondo = 1, alin = true } = op, n = w * h;
+  // cara: claridad final de la persona; real: cuanto manda la IA en ella; tono y sK: color de la luz; nivel: cuánto cambia la claridad de lo que queda iluminado en el fondo; soloNoche: usar el fondo de la IA solo donde queda a oscuras; fondo: cuánto cambia el fondo (por debajo de 1 se queda siempre el original); blancos: cuánto compensa la cámara el color de la luz
+  const { cara = .1, real = 0, tono = .8, sP = 9, sK = 45, amp = .7, sF = 1, tonoF = 1, nivel = null, soloNoche = false, fondo = 1, blancos = 0, alin = true } = op, n = w * h;
   const o = [0, 1, 2].map(() => new Float32Array(n)), a = [0, 1, 2].map(() => new Float32Array(n)), Lo = new Float32Array(n), La = new Float32Array(n);
   const lum = c => { const r = new Float32Array(n); for (let i = 0; i < n; i++) r[i] = Math.log2(E + .2126 * c[0][i] + .7152 * c[1][i] + .0722 * c[2][i]); return r; };
   for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { o[c][i] = LIN[O[i * 4 + c]]; a[c][i] = LIN[A[i * 4 + c]]; }
@@ -97,9 +112,10 @@ export function pasarLuz(O, A, P, w, h, op = {}, PA = null) { // PA: silueta de 
   for (let i = 0; i < n; i++) { D[i] = Lw[i] - Lo[i]; for (let c = 0; c < 3; c++) K[c][i] = Math.max(-4, Math.min(2.5, Math.log2((aw[c][i] + E) / (o[c][i] + E)) - D[i])); }
   const ancha = caja(PA ? P.map((v, i) => Math.max(v, PA[i])) : P, w, h, 5), Pp = new Float32Array(n), Pf = new Float32Array(n);
   for (let i = 0; i < n; i++) { Pp[i] = P[i] > .95 ? 1 : 0; Pf[i] = ancha[i] < .015 ? 1 : 0; }
+  const pesos = new Map(), pesoDe = (V, e) => { const m = pesos.get(V) ?? pesos.set(V, new Map()).get(V); return m.get(e) ?? m.set(e, suave(V, w, h, e)).get(e); }; // la misma zona se suaviza una sola vez
   const extender = (z, V, q, R = [q, Math.max(6, q * 2), 24, 80, 240]) => { // suaviza dentro de su zona y se prolonga hacia fuera
     const zv = new Float32Array(n), res = new Float32Array(n), falta = new Float32Array(n).fill(1); for (let i = 0; i < n; i++) zv[i] = z[i] * V[i];
-    for (const e of R) { const x = suave(zv, w, h, e), y = suave(V, w, h, e); for (let i = 0; i < n; i++) if (falta[i] > 1e-3 && y[i] > 1e-4) { const t = Math.min(falta[i], y[i] * (e === q ? 3 : 8)); res[i] += t * x[i] / y[i]; falta[i] -= t; } }
+    for (const e of R) { const x = suave(zv, w, h, e), y = pesoDe(V, e); for (let i = 0; i < n; i++) if (falta[i] > 1e-3 && y[i] > 1e-4) { const t = Math.min(falta[i], y[i] * (e === q ? 3 : 8)); res[i] += t * x[i] / y[i]; falta[i] -= t; } }
     return res;
   };
   // En la persona: fuera lo que no encaja (gafas o pelo movidos por la IA) y sin cambios bruscos
@@ -136,5 +152,8 @@ export function pasarLuz(O, A, P, w, h, op = {}, PA = null) { // PA: silueta de 
   // Entre la silueta y ese fondo quedaba una franja con la pared original: se prolonga hasta el pelo el fondo de la IA
   const rel = new Float32Array(n * 4), color = a.map(c => extender(c.map(v => Math.log2(v + E)), Pf, 2, [2, 4, 7, 11, 17, 26, 80, 240])); // en diafragmas: una bombilla no aclara toda la franja
   for (let i = 0; i < n; i++) { for (let c = 0; c < 3; c++) rel[i * 4 + c] = Math.max(0, 2 ** color[c][i] - E); const t = Math.min(1, ancha[i] / .2); rel[i * 4 + 3] = t * t * (3 - 2 * t); if (!Pf[i]) fon[i * 4 + 3] = Math.min(1, cerca[i]); }
-  return { per, fon, rel, ...bordes(o, P, w, h), w, h, ml, gan };
+  // Balance de blancos: una cámara de verdad quita parte del tinte de una luz muy de color
+  const so = [0, 0, 0], sa = [0, 0, 0]; for (let c = 0; c < 3; c++) for (let i = 0; i < n; i++) { so[c] += o[c][i]; sa[c] += a[c][i]; }
+  const Y = v => .2126 * v[0] + .7152 * v[1] + .0722 * v[2], wb = so.map((v, c) => Math.max(.6, Math.min(1.7, ((sa[c] / Y(sa)) / (v / Y(so))) ** -blancos)));
+  return { per, fon, rel, ...bordes(o, P, w, h), w, h, ml, gan, wb };
 }

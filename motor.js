@@ -14,7 +14,7 @@ float luma(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;
 // v.y=0 es la primera fila de la foto en todas las texturas intermedias; solo la última pasada voltea.
 const LUZ = CAB + `
-uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uRel; uniform float uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra;
+uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uRel; uniform float uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb;
 const float E=.0035;
 vec4 bic(sampler2D t,vec2 p){ // ampliación suave
   vec2 s=vec2(textureSize(t,0)),q=p*s-.5,f=fract(q); q-=f;
@@ -36,7 +36,8 @@ void main(){
     float s=0.; for(int i=0;i<16;i++){ float a=float(i)*2.39996,z=sqrt((float(i)+.5)/16.)*.0045; s+=texture(uMasc,v-uSombra.xy*vec2(1.,uAsp)+vec2(cos(a),sin(a)*uAsp)*z).r; }
     float a=0.; for(int i=0;i<12;i++){ float g=float(i)*.5236; a+=texture(uMasc,v+vec2(cos(g),sin(g)*uAsp)*.012).r; } // contacto
     bg*=1.-uSombra.z*uFuerza*max(smoothstep(.12,.88,s/16.),.35*smoothstep(.0,.8,a/12.)); }
-  o=vec4(mix(c,mix(bg,fg,m),smoothstep(0.,.12,uFuerza)),1);
+  vec3 z=mix(bg,fg,m),zw=z*mix(vec3(1),uWb,uFuerza); zw*=(luma(z)+1e-4)/(luma(zw)+1e-4);
+  o=vec4(mix(c,zw,smoothstep(0.,.12,uFuerza)),1);
 }`;
 const REDU = CAB + `uniform sampler2D uT; uniform float uUmbral;
 void main(){ vec3 c=vec3(0); vec2 e=.25/vec2(textureSize(uT,0))*uUmbral; c=textureLod(uT,v,log2(max(1.,float(textureSize(uT,0).x)/float(${'${N}'})))).rgb; o=vec4(c,1); }`.replace('${N}', '448');
@@ -156,14 +157,14 @@ export function crearMotor(canvas) {
   };
   const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
   nueva('ruido', gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruidoTex()); gl.generateMipmap(gl.TEXTURE_2D);
-  let hayLuz = false, ml = 0, gan = 0, prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0;
+  let hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0;
   const m = {
     maximo: Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 3072),
     foto(c) { nueva('foto', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); prop = c.width / c.height; },
     masc(a) { nueva('masc'); if (a) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.W, a.H, 0, gl.RED, gl.UNSIGNED_BYTE, a.masc); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1)); },
     luz(l, img) { // resultado de pasarLuz + foto de la IA
       hayLuz = !!l; if (!l) { for (const n of ['per', 'fon', 'rel', 'F', 'B']) uno(n, [0, 0, 0, 0]); return; }
-      for (const n of ['per', 'fon', 'rel', 'F', 'B']) datos(n, l.w, l.h, l[n]); ml = l.ml; gan = l.gan ?? 0;
+      for (const n of ['per', 'fon', 'rel', 'F', 'B']) datos(n, l.w, l.h, l[n]); ml = l.ml; gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
       nueva('ia', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
     },
     deco(c) { hayDeco = c ? 1 : 0; if (!c) return; nueva('deco'); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); },
@@ -171,7 +172,7 @@ export function crearMotor(canvas) {
     pintar(e, w, h) {
       const c = { ...CAMARA0, ...e.camara }, mk = e.camara?.marco && e.fuerza > 0 ? e.camara.marco : [0, 0, 0, 0], W = Math.round(w / (1 - mk[0] - mk[2])), H = Math.round(h / (1 - mk[1] - mk[3]));
       gl.disable(gl.BLEND);
-      destino('esc', w, h, true); usar(pLuz, { uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0] }, { uFoto: 'foto', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uRel: 'rel' }); tri();
+      destino('esc', w, h, true); usar(pLuz, { uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uWb: wb }, { uFoto: 'foto', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uRel: 'rel' }); tri();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.esc); gl.generateMipmap(gl.TEXTURE_2D);
       const s = 448 / Math.max(w, h), a = Math.max(8, Math.round(w * s)), b = Math.max(8, Math.round(h * s));
       destino('red', a, b); usar(pRedu, { uUmbral: 0 }, { uT: 'esc' }); tri();

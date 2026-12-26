@@ -103,6 +103,7 @@ async function ponerLuz(id, version = 1) {
   const llave = id + version, L = LUCES.find(l => l.id === id), mio = turno;
   if (!capas.has(llave)) {
     if (!await pedirPermiso()) return;
+    document.querySelectorAll('.tira[data-l]').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === id));
     ocupar(true); estado([`${L.nombre}: preparando la luz…`, 'Calculando sombras…', 'Colocándola en tu foto…', 'Ya casi está…']);
     try {
       const [img, masc] = await Promise.all([pedirLuz(base, id, 6 + version, clave), persona()]);
@@ -110,7 +111,7 @@ async function ponerLuz(id, version = 1) {
       if (mio !== turno) return;
       if (capas.size > 5) for (const k of capas.keys()) if (k !== p.luz + p.version) { capas.delete(k); break; }
       capas.set(llave, { c, img });
-    } catch (e) { console.error(e); if (mio === turno) avisar(FALLOS[e.tipo] || 'No he podido poner esa luz. Prueba otra vez.'); ocupar(false); return; }
+    } catch (e) { console.error(e); if (mio === turno) avisar(FALLOS[e.tipo] || 'No he podido poner esa luz. Prueba otra vez.'); ocupar(false); marcar(); return; }
     ocupar(false);
   }
   cambiar({ ...p, luz: id, version, fLuz: p.luz === id ? p.fLuz : 1 }); if (pestana === 'camara') miniaturas();
