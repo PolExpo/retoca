@@ -32,7 +32,7 @@ function arrancar() {
   obrero.onmessage = ({ data }) => {
     if (data.progreso != null) { if (ocupado) estado('Preparando, solo la primera vez', data.progreso); }
     else if (data.progresoLuz != null) { if (ocupado) data.progresoLuz < 1 ? estado('Preparando las luces, solo la primera vez', data.progresoLuz) : estado('Mirando tu foto…'); }
-    else if (data.progresoBorrar != null) { if (ocupado) estado('Preparando el borrador, solo la primera vez', data.progresoBorrar); }
+    else if (data.progresoBorrar != null) { if (borrando) data.progresoBorrar < 1 ? estado('Preparando el borrador, solo la primera vez', data.progresoBorrar) : estado(BORRANDO); }
     else { const e = espera.get(data.id); espera.delete(data.id); data.error ? e?.no(new Error(data.error)) : e?.si(data.r); }
   };
   obrero.onerror = e => { console.error(e.message); for (const x of espera.values()) x.no(new Error('obrero')); espera.clear(); obrero = null; preparado = null; mirada = null; };
@@ -139,6 +139,7 @@ async function rehacerLuz(otraFoto) { // al borrar algo o deshacer, la luz elegi
   const otra = luego; luego = null; marcar(); pintar(); if (otra) ponerLuz(...otra);
 }
 function fotoCambiada() { // se ha borrado o devuelto un trozo: hay que mirarla de nuevo; mientras, se ve la luz de antes
+  cambios++;
   const k = p.luz + p.version, c = p.luz && capas.get(k); mirada = silueta = null; capas = new Map(c ? [[k, c]] : []); motor.foto(base); buscarPersona().catch(() => {});
 }
 function escena(q, sinMarco) { // de lo elegido a lo que entiende el motor
@@ -237,6 +238,7 @@ function abrirPestana(t) {
   $('pintura').hidden = t !== 'borrar'; $('antes').hidden = t === 'borrar'; if (t === 'borrar') ponerComparar(null);
   montarPanel(); ajustarMarco();
   if (t === 'cara' && rostro === undefined) mirarCara();
+  if (t === 'borrar') ojear();
 }
 async function mirarCara() {
   const mio = turno; estado('Buscando caras…');
@@ -284,7 +286,7 @@ const PANELES = {
   },
   borrar() {
     return [crea('div', { className: 'borrador' },
-      crea('p', { textContent: 'Pinta con el dedo encima de lo que quieras quitar.' }),
+      crea('p', { textContent: 'Pasa el dedo por encima de lo que quieras quitar. No hace falta cubrirlo entero.' }),
       crea('div', { className: 'fila', role: 'group', ariaLabel: 'Tamaño del pincel' }, ...['Fino', 'Medio', 'Grueso'].map((n, i) =>
         crea('button', { className: 'pincel', textContent: n, ariaPressed: String(i === pincel), onclick: e => { pincel = i; [...e.currentTarget.parentNode.children].forEach((b, j) => b.setAttribute('aria-pressed', j === i)); } }))),
       crea('button', { id: 'quitar', className: 'principal', textContent: 'Borrar lo pintado', disabled: !trazos || ocupado, onclick: quitar }))];
@@ -364,56 +366,22 @@ cp.onpointerdown = e => { if (ocupado || !e.isPrimary) return; cp.setPointerCapt
 cp.onpointermove = e => { if (ultimo && e.isPrimary && !ocupado) trazo(e); };
 cp.onpointerup = cp.onpointercancel = () => ultimo = null;
 
-function zonas() { // separa lo pintado en manchas independientes
-  const w = cp.width, h = cp.height, d = xp.getImageData(0, 0, w, h).data, m = new Uint8Array(w * h);
-  let total = 0, enPersona = 0;
-  const per = i => { if (!silueta?.hay) return 0; const x = Math.min(silueta.W - 1, ((i % w) + .5) * silueta.W / w | 0), y = Math.min(silueta.H - 1, ((i / w | 0) + .5) * silueta.H / h | 0); return silueta.masc[y * silueta.W + x] / 255; };
-  for (let i = 0; i < m.length; i++) if (d[i * 4 + 3] > 60) { m[i] = 1; total++; if (per(i) > .5) enPersona++; }
-  // Si casi todo lo pintado está fuera de la persona, no se la toca aunque el dedo la roce.
-  if (enPersona < total * .6) for (let i = 0; i < m.length; i++) if (m[i] && per(i) > .4) m[i] = 0;
-  const res = [], visto = new Uint8Array(m.length);
-  for (let i = 0; i < m.length; i++) if (m[i] && !visto[i]) {
-    const pila = [i], px = []; visto[i] = 1; let x0 = w, x1 = 0, y0 = h, y1 = 0;
-    while (pila.length) {
-      const j = pila.pop(), x = j % w, y = j / w | 0; px.push(j);
-      x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
-      for (const [a, b] of [[x - 1, y], [x + 1, y], [x, y - 1], [x, y + 1]]) if (a >= 0 && b >= 0 && a < w && b < h && m[b * w + a] && !visto[b * w + a]) { visto[b * w + a] = 1; pila.push(b * w + a); }
-    }
-    if (px.length > 12) res.push({ px, x0, x1, y0, y1 });
-  }
-  return { res, w, h, m };
+const BORRANDO = ['Mirando qué has pintado…', 'Quitándolo…', 'Rellenando con tu propia foto…', 'Ya casi está…'];
+let borrando = false, ojeada = null, cambios = 0, fotosVistas = 0; const numero = new WeakMap(), versionFoto = () => { if (!numero.has(base)) numero.set(base, ++fotosVistas); return numero.get(base) + '.' + cambios; }; // de qué foto se ha adelantado ya el trabajo
+async function ojear() { // en silencio, mientras se pinta: así «Borrar» tarda menos
+  const mio = versionFoto(); if (ojeada === mio) return; ojeada = mio;
+  try { await pedir('traer'); await persona().catch(() => {}); if (mio !== versionFoto() || pestana !== 'borrar') { ojeada = null; return; } const bitmap = await createImageBitmap(copia(base, 1024, 1024)); await pedir('mirar', { bitmap, llave: mio }, [bitmap]); } catch { ojeada = null; }
 }
 async function quitar() {
   if (ocupado || !trazos) return;
-  const { res, w, h, m } = zonas(); if (!res.length) { limpiarTrazos(); return; }
-  ocupar(true); const mio = base; $('quitar').disabled = true;
-  estado('Borrando…');
-  const trozos = [], x = base.getContext('2d'), k = base.width / w;
-  const todo = lienzo(w, h); { const c = todo.getContext('2d'), d = c.createImageData(w, h); for (let i = 0; i < m.length; i++) if (m[i]) d.data[i * 4 + 3] = 255; c.putImageData(d, 0, 0); }
+  const w = cp.width, h = cp.height, px = xp.getImageData(0, 0, w, h).data, d = new Uint8Array(w * h); let hay = 0; for (let i = 0; i < d.length; i++) if (px[i * 4 + 3] > 60) { d[i] = 1; hay++; }
+  if (hay < 12) { limpiarTrazos(); return; }
+  ocupar(true); borrando = true; const mio = base; $('quitar').disabled = true; estado(BORRANDO);
+  const trozos = [], x = base.getContext('2d');
   try {
-    for (const z of res) {
-      // Recorte cuadrado con contexto alrededor de la mancha
-      const lado = Math.round(Math.min(Math.max((Math.max(z.x1 - z.x0, z.y1 - z.y0) + 1) * k * 2.4, 320), Math.max(base.width, base.height)));
-      const cx = (z.x0 + z.x1 + 1) / 2 * k, cy = (z.y0 + z.y1 + 1) / 2 * k;
-      const L = Math.min(lado, base.width), A = Math.min(lado, base.height);
-      const sx = Math.round(Math.min(Math.max(0, cx - L / 2), base.width - L)), sy = Math.round(Math.min(Math.max(0, cy - A / 2), base.height - A));
-      const c = lienzo(512, 512), q = c.getContext('2d', { willReadFrequently: true }); q.imageSmoothingQuality = 'high';
-      q.drawImage(base, sx, sy, L, A, 0, 0, 512, 512);
-      const rgba = q.getImageData(0, 0, 512, 512).data;
-      const mc = lienzo(512, 512), mq = mc.getContext('2d', { willReadFrequently: true });
-      mq.drawImage(todo, sx / k, sy / k, L / k, A / k, 0, 0, 512, 512);
-      const md = mq.getImageData(0, 0, 512, 512).data; let masc = new Uint8Array(512 * 512);
-      for (let i = 0; i < masc.length; i++) masc[i] = md[i * 4 + 3] > 20 ? 1 : 0;
-      masc = Uint8Array.from(suavizar(masc, 512, 4), v => v > .02 ? 1 : 0); // un poco más ancho que el trazo
-      const r = await pedir('borrar', { rgba, masc });
-      estado('Borrando…');
-      // Pega solo lo pintado, con el borde difuminado
-      const parche = lienzo(512, 512), pq = parche.getContext('2d'), al = suavizar(masc, 512, 3);
-      for (let i = 0; i < masc.length; i++) r[i * 4 + 3] = Math.round(255 * Math.min(1, al[i] * 2));
-      pq.putImageData(new ImageData(r, 512, 512), 0, 0);
-      trozos.push({ x: sx, y: sy, d: x.getImageData(sx, sy, L, A) });
-      x.imageSmoothingQuality = 'high'; x.drawImage(parche, 0, 0, 512, 512, sx, sy, L, A);
-    }
+    const m = await persona().catch(() => null), bitmap = await createImageBitmap(base);
+    const { T } = await pedir('borrar', { bitmap, trazos: { d, w, h }, masc: m?.hay ? { hay: true, W: m.W, H: m.H, masc: m.masc.slice() } : null, llave: versionFoto() }, [bitmap]);
+    if (mio === base) for (const t of T) { trozos.push({ x: t.x, y: t.y, d: x.getImageData(t.x, t.y, t.w, t.h) }); x.putImageData(new ImageData(t.d, t.w, t.h), t.x, t.y); }
   } catch (e) {
     console.error(e); avisar(navigator.onLine === false ? 'La primera vez, borrar necesita internet.' : 'No he podido borrarlo. Prueba a pintar una zona más pequeña.');
   }
@@ -422,13 +390,7 @@ async function quitar() {
     rostro = undefined; buscandoCara = null; motor.cara(null); if (p.cara) p = firme = { ...p, cara: null };
     fotoCambiada();
   }
-  ocupar(false); limpiarTrazos(); pintar(); if (trozos.length && mio === base) rehacerLuz(true);
-}
-function suavizar(m, n, r) {
-  const t = new Float32Array(n * n), o = new Float32Array(n * n), k = 2 * r + 1;
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let s = 0; for (let i = -r; i <= r; i++) s += m[y * n + Math.min(n - 1, Math.max(0, x + i))]; t[y * n + x] = s / k; }
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) { let s = 0; for (let i = -r; i <= r; i++) s += t[Math.min(n - 1, Math.max(0, y + i)) * n + x]; o[y * n + x] = s / k; }
-  return o;
+  borrando = false; ocupar(false); limpiarTrazos(); pintar(); if (trozos.length && mio === base) Promise.resolve(rehacerLuz(true)).then(() => pestana === 'borrar' && ojear());
 }
 
 /* ---------- guardar ---------- */

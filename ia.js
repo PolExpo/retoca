@@ -2,16 +2,20 @@
 import * as ort from './lib/ort.wasm.min.mjs';
 import { escena, iluminar } from './local.js';
 import { caras, retocar } from './cara.js';
+import { quitar } from './borrar.js';
 
 ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
 ort.env.wasm.numThreads = 1;
 ort.env.logLevel = 'error';
 
 const CACHE = 'modelos-v1';
-const TAM = { persona: 12984781, borrar: 29546882, caras: 229738, puntos: 4920979, profundidad: 27258801 };
+const TAM = { persona: 12984781, borrar: 29546882, caras: 229738, puntos: 4920979, profundidad: 27258801, objeto: 9907157, elegir: 10683819 };
+const DOBLES = ['objeto', 'elegir']; // el modelo y sus pesos, juntos en un .bin
 
-async function bajar(nombre, avisar) {
-  const url = new URL(`./modelos/${nombre}.onnx`, import.meta.url).href;
+const enCurso = new Map(); // si dos partes piden el mismo archivo a la vez, se descarga una sola
+function bajar(nombre, avisar) { if (!enCurso.has(nombre)) enCurso.set(nombre, traer(nombre, avisar).finally(() => enCurso.delete(nombre))); return enCurso.get(nombre); }
+async function traer(nombre, avisar) {
+  const url = new URL(`./modelos/${nombre}.${DOBLES.includes(nombre) ? 'bin' : 'onnx'}`, import.meta.url).href;
   let cache = null;
   try { cache = await caches.open(CACHE); } catch { /* sin caché: se descarga cada vez */ }
   const previo = cache && await cache.match(url);
@@ -94,17 +98,38 @@ async function profundidad(bitmap, avisar, lado = 392) {
   return { z: Float32Array.from(datos, v => Math.max(0, Math.min(1.1, (v - a) / (b - a || 1)))), W: w, H: h };
 }
 
-async function borrar(rgba, masc, avisar) { // 512×512; masc 1 = quitar
-  await bajar('borrar', avisar); await sesion?.release(); await sPuntos?.release(); sesion = sPuntos = null; // libera memoria
+let sRelleno = null;
+async function rellenar(rgba, masc) { // 512×512; masc 1 = quitar. Imagina a grandes rasgos lo que hay detrás
   const n = 512 * 512, img = new Uint8Array(3 * n), mk = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     mk[i] = masc[i] ? 0 : 255; // este modelo usa 255 = conservar
     for (let k = 0; k < 3; k++) img[k * n + i] = rgba[i * 4 + k];
   }
-  const { datos } = await usar('borrar', { image: new ort.Tensor('uint8', img, [1, 3, 512, 512]), mask: new ort.Tensor('uint8', mk, [1, 1, 512, 512]) });
+  sRelleno ??= await ort.InferenceSession.create(await bajar('borrar'), { executionProviders: ['wasm'] });
+  const r = await sRelleno.run({ image: new ort.Tensor('uint8', img, [1, 3, 512, 512]), mask: new ort.Tensor('uint8', mk, [1, 1, 512, 512]) }), datos = r[sRelleno.outputNames[0]].data;
   const out = new Uint8ClampedArray(n * 4);
   for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) out[i * 4 + k] = datos[k * n + i]; out[i * 4 + 3] = 255; }
   return out;
+}
+
+/* ---------- qué objeto hay debajo del dedo (EdgeTAM, de Meta) ---------- */
+async function doble(nombre, avisar) {
+  const d = await bajar(nombre, avisar), n = new DataView(d.buffer).getUint32(0, true), real = { objeto: 'vision_encoder_fp16', elegir: 'prompt_encoder_mask_decoder_fp16' }[nombre];
+  return ort.InferenceSession.create(d.slice(4, 4 + n), { executionProviders: ['wasm'], externalData: [{ path: real + '.onnx_data', data: d.subarray(4 + n) }] });
+}
+let vista = null, vistaDe = null; // la foto ya «mirada»: sirve para todo lo que se pinte en ella
+async function mirar(bitmap, llave, avisar) {
+  if (vista && vistaDe === llave) return; vista = null; vistaDe = llave; await sesion?.release(); await sPuntos?.release(); sesion = sPuntos = null; // libera memoria
+  const s = await doble('objeto', avisar.objeto); try { const r = await s.run({ [s.inputNames[0]]: tensor(bitmap, 1024, 1024, [.485, .456, .406], [.229, .224, .225]).t }); vista = {}; for (const k in r) vista[k] = r[k]; } finally { await s.release(); }
+}
+async function borrar({ bitmap, trazos, masc, llave, verlo }, avisar) {
+  await mirar(bitmap, llave, avisar); await bajar('elegir', avisar.elegir); await bajar('borrar', avisar.borrar); postMessage({ progresoBorrar: 1 }); let s = null;
+  const elegir = async puntos => {
+    s ??= await doble('elegir'); const n = puntos.length;
+    const r = await s.run({ ...vista, input_points: new ort.Tensor('float32', Float32Array.from(puntos.flat()), [1, 1, n, 2]), input_labels: new ort.Tensor('int64', new BigInt64Array(n).fill(1n), [1, 1, n]), input_boxes: new ort.Tensor('float32', new Float32Array(0), [1, 0, 4]) });
+    return { m: Float32Array.from(r.pred_masks.data), iou: Array.from(r.iou_scores.data) };
+  };
+  try { return await quitar({ foto: bitmap, trazos, persona: masc, elegir, rellenar, verlo }); } finally { await s?.release(); await sRelleno?.release(); sRelleno = null; }
 }
 
 /* ---------- caras ---------- */
@@ -154,8 +179,10 @@ function mitad(f) {
   return o;
 }
 
+const avisos = {}; { const L = ['objeto', 'elegir', 'borrar'], todo = L.reduce((t, n) => t + TAM[n], 0); let antes = 0; for (const n of L) { const a = antes; avisos[n] = v => postMessage({ progresoBorrar: (a + v) / todo }); antes += TAM[n]; } }
 let esc = null, cola = Promise.resolve();
 self.onmessage = ({ data }) => {
+  if (data.op === 'traer') { (async () => { for (const n of ['objeto', 'elegir', 'borrar']) await bajar(n, avisos[n]); })().then(() => postMessage({ id: data.id, r: true }), err => postMessage({ id: data.id, error: String(err?.message || err) })); return; } // fuera de la cola: mientras se descarga el borrador, las luces siguen funcionando
   cola = cola.then(async () => {
     const { id, op } = data;
     try {
@@ -172,14 +199,16 @@ self.onmessage = ({ data }) => {
         const { fijas, ...e } = escena(data.O, data.P, prof, data.w, data.h, cs); esc = e; for (const k in fijas) if (fijas[k] instanceof Float32Array) fijas[k] = mitad(fijas[k]);
         postMessage({ id, r: fijas }, Object.values(fijas).filter(v => v?.buffer).map(v => v.buffer));
       } else if (op === 'luz') { // la luz elegida, sobre esa misma escena
-        const r = iluminar(esc, data.q, data.espejo); r.per = mitad(r.per); r.fon = mitad(r.fon);
-        postMessage({ id, r }, [r.per.buffer, r.fon.buffer]);
+        const r = iluminar(esc, data.q, data.espejo); r.per = mitad(r.per); r.fon = mitad(r.fon); if (r.loc) r.loc = mitad(r.loc);
+        postMessage({ id, r }, [r.per, r.fon, r.loc].filter(Boolean).map(v => v.buffer));
       } else if (op === 'cara') {
         const r = await cara(data.bitmap, data.masc); data.bitmap.close();
         postMessage({ id, r }, r ? [r.fino.buffer, r.vivo.buffer, r.tono.buffer] : []);
+      } else if (op === 'mirar') { // mientras se pinta con el dedo: deja la foto mirada
+        await mirar(data.bitmap, data.llave, avisos); data.bitmap.close(); postMessage({ id, r: true });
       } else if (op === 'borrar') {
-        const r = await borrar(data.rgba, data.masc, n => postMessage({ progresoBorrar: n / TAM.borrar }));
-        postMessage({ id, r }, [r.buffer]);
+        const r = await borrar(data, avisos); data.bitmap.close();
+        postMessage({ id, r }, r.T.map(t => t.d.buffer));
       }
     } catch (err) { console.error(err); postMessage({ id, error: String(err?.message || err) }); }
   });

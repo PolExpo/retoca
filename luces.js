@@ -14,7 +14,7 @@ export const LUCES = [
   { id: 'contraluz', g: 'dia', nombre: 'Contraluz', q: { velo: [[1.02, .97, .9], [1.25, 1.05, .8]], per: [-.45, .15, -.12], cerca: [-.3, .35, -.35], lejos: [.15, .4, -.45], plano: .1 }, luz: { bordeI: [.55, .36, .2], bordeD: [.3, .2, .11] } },
   { id: 'nublado', g: 'dia', nombre: 'Nublado', q: { azul: true, cielo: [[138, 147, 158], [168, 175, 182], [196, 200, 203]], per: [-.25, -.1, .08], cerca: [-.35, -.1, .08], lejos: [-.3, -.12, .12], luz: [.3, -.05, .05], dir: [0, -.8, .6], plano: .3 } },
   { id: 'azul', g: 'noche', nombre: 'Hora azul', q: { tex: 'azul', per: [-1.5, -.45, .5], cerca: [-1.9, -.5, .6], lejos: [-1.9, -.35, .6], luz: [.4, .1, 0], dir: [-.3, -.7, .6], plano: .22 } },
-  { id: 'flash', g: 'noche', nombre: 'Noche con flash', q: { cielo: [[3, 4, 7], [5, 6, 10], [10, 10, 13]], limpia: .8, per: [0, 0, 0], cerca: [0, 0, 0], lejos: [0, 0, 0], flash: { casa: [-3.6, .4, -.75], fuera: [-5.4, .12, .05], piel: -1.55, expone: -1.4, tono: [-.02, .02], esquinas: 1.3, canto: .7, relleno: .7, refilon: .8 } }, luz: { curva: .3, brillo: 0, sombra: [.0065, .003, .85], brilloPiel: [.085, .085, .088], grano: 1 } },
+  { id: 'flash', g: 'noche', nombre: 'Noche con flash', q: { cielo: [[6, 7, 11], [8, 9, 14], [15, 14, 17]], limpia: .8, per: [0, 0, 0], cerca: [0, 0, 0], lejos: [0, 0, 0], flash: { casa: [-3.6, .4, -.75], fuera: [-4.8, .1, .1], piel: -1.2, expone: -1.2, tono: [-.03, .04], esquinas: 1.3, canto: 1.3, aplana: [.65, .75], palida: [.03, .05], pelo: .85, mechas: .45, brilla: 1.25, refilon: .8 } }, luz: { curva: .3, brillo: 0, sombra: [.0065, .003, .85], brilloPiel: [.085, .085, .088], grano: 2.2, duro: 1, movil: { lado: 1600, nr: .3, afil: .3, croma: 1, purpura: 0, jpeg: 80 } } },
   { id: 'farola', g: 'noche', nombre: 'Farola', q: { cielo: [[7, 8, 14], [10, 11, 18], [24, 20, 20]], cae: 1.1, expone: -1.4, per: [-1.4, .55, -.8], cerca: [-1.7, .6, -.8], lejos: [-5, .2, .1], luz: [2.2, .8, -1.3], dir: [-.55, -.8, .3], plano: .12, mezcla: .8 } },
   { id: 'neon', g: 'noche', nombre: 'Neón', q: { cielo: [[6, 7, 16], [9, 10, 24], [20, 14, 38]], cae: 1.3, expone: -1.5, per: [-1.5, .3, .9], cerca: [-2.3, .3, 1.2], lejos: [-5, .2, 1.2], luz: [1.5, 2.4, 1.2], dir: [-.95, -.1, .25], luz2: [1, -1.2, 1.9], dir2: [.95, -.1, .2], mezcla: .95 } },
   { id: 'guirnalda', g: 'noche', nombre: 'Bombillas', q: { cielo: [[8, 14, 34], [15, 24, 52], [38, 38, 60]], cae: .9, per: [-1.0, .7, -1.0], cerca: [-1.5, .7, -1.1], lejos: [-4, .3, -.1], luz: [1, .8, -1.2], dir: [-.4, -.8, .5], plano: .15 } },
@@ -25,7 +25,7 @@ export const LUCES = [
 // Todavía en pruebas: no salen en la app hasta que queden naturales con todo tipo de fotos (al sacarlas: miniatura en luces/ y en sw.js)
 const EN_PRUEBAS = ['contraluz'];
 export const ACTIVAS = LUCES.filter(l => !EN_PRUEBAS.includes(l.id));
-const NORMAL = { curva: .35, brillo: .25 };
+const NORMAL = { curva: .35, brillo: .25 }, DE_NOCHE = { grano: 1.2, movil: { lado: 2000, nr: .2, afil: .2, croma: .6, purpura: 0, jpeg: 86 } }; // con poca luz ningún móvil hace una foto limpia
 
 const lienzo = (o, w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; if (o) x.drawImage(o, 0, 0, w, h); return c; };
 const dato = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
@@ -63,6 +63,6 @@ function pintarCielo(q, foto, prop, horizonte, gira) {
 // La luz elegida, lista para el motor: { capa, cielo }
 export async function prepararLuz(L, vista, prop, espejo, pedir) {
   const q = L.q, nuevo = vista.hayCielo && (q.tex || q.cielo) && !(q.gris && vista.azul) && !(q.azul && !vista.azul), [foto, r] = await Promise.all([nuevo && q.tex ? abrir(q.tex) : null, pedir('luz', { q, espejo })]);
-  return { capa: { ...vista, per: r.per, fon: r.fon, sombraA: r.sombraA, espejo: r.espejo, loc: [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
+  return { capa: { ...vista, per: r.per, fon: r.fon, sombraA: r.sombraA, espejo: r.espejo, loc: r.loc ?? [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
 }
-export const parametros = (L, vista) => { const l = { ...NORMAL, ...L.luz }; if (l.sombra && vista) { l.ambiente = vista.sombraA; if (vista.espejo) l.sombra = [-l.sombra[0], l.sombra[1], l.sombra[2]]; } return l; };
+export const parametros = (L, vista) => { const l = { ...NORMAL, ...(L.g === 'noche' && L.q.cae ? DE_NOCHE : null), ...L.luz }; if (l.sombra && vista) { l.ambiente = vista.sombraA; if (vista.espejo) l.sombra = [-l.sombra[0], l.sombra[1], l.sombra[2]]; } return l; };

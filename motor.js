@@ -16,7 +16,7 @@ float luma(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;
 // v.y=0 es la primera fila de la foto en todas las texturas intermedias; solo la última pasada voltea.
 const LUZ = CAB + `
-uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara,uOjos[8]; uniform vec3 uBri; uniform float uAmb,uGrano; uniform sampler2D uRuidoT;
+uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara,uOjos[8]; uniform vec3 uBri; uniform float uAmb,uGrano,uDuro; uniform sampler2D uRuidoT;
 const float E=.0035;
 vec4 bic(sampler2D t,vec2 p){ // ampliación suave
   vec2 s=vec2(textureSize(t,0)),q=p*s-.5,f=fract(q); q-=f;
@@ -66,6 +66,8 @@ void main(){
     if(uCielo>1.){ vec3 k=mix(uVelo,uVeloH,smoothstep(.1,1.,v.y/uHor)); k=mix(vec3(1),k,uFuerza); n=mix(resto*exp2(g*uFuerza)+a*S*k,c*k,smoothstep(.9,1.,FO.a)); } // el mismo cielo, con otra luz
     z=mix(z,max(n,0.),SO.a); }
   vec3 zw=z*mix(vec3(1),uWb,uFuerza); zw*=(luma(z)+1e-4)/(luma(zw)+1e-4);
+  if(uDuro>0.){ // el contraste seco del flash: lo claro casi se quema y lo oscuro se pierde
+    float t=log2((luma(zw)+3e-4)/.2); zw*=exp2(uDuro*uFuerza*(t<0.?-.75*smoothstep(0.,-2.4,t)*(1.-.8*smoothstep(-3.6,-7.,t)):.3*min(t,1.6))); }
   if(uGrano>0.){ // con poca luz todo sensor tiene algo de ruido: un negro perfecto canta
     vec2 q=v*vec2(1.,1./uAsp)*min(1.,uAsp)*3.1; vec3 a=texture(uRuidoT,q).rgb-.498,b=texture(uRuidoT,q*.23+.37).rgb-.498; vec3 r=vec3(a.r*.8+a.g*.2)+(a-a.g)*.2+(b-b.g)*.2; zw=max(zw+uGrano*uFuerza*6.*r*sqrt(1.1e-4*max(zw,0.)+3e-7),0.); }
   o=vec4(mix(c,zw,smoothstep(0.,.12,uFuerza)),1);
@@ -248,7 +250,7 @@ export function crearMotor(canvas) {
     pintar(e, w, h) {
       const c = { ...CAMARA0, ...e.camara }, mk = e.camara?.marco && e.fuerza > 0 ? e.camara.marco : [0, 0, 0, 0], W = Math.round(w / (1 - mk[0] - mk[2])), H = Math.round(h / (1 - mk[1] - mk[3]));
       gl.disable(gl.BLEND);
-      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uAmb: e.luz?.ambiente ?? 0, uBri: e.luz?.brilloPiel ?? [0, 0, 0], 'uOjos[0]': ojos, uGrano: e.luz?.grano ?? 0, uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uRuidoT: 'ruido', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
+      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uAmb: e.luz?.ambiente ?? 0, uBri: e.luz?.brilloPiel ?? [0, 0, 0], 'uOjos[0]': ojos, uGrano: e.luz?.grano ?? 0, uDuro: e.luz?.duro ?? 0, uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uRuidoT: 'ruido', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.esc); gl.generateMipmap(gl.TEXTURE_2D);
       const s = 448 / Math.max(w, h), a = Math.max(8, Math.round(w * s)), b = Math.max(8, Math.round(h * s));
       destino('red', a, b); usar(pRedu, { uUmbral: 0 }, { uT: 'esc' }); tri();
@@ -256,16 +258,17 @@ export function crearMotor(canvas) {
       des('red', 'base', 3.2, 0); destino('ga', a, b); usar(pGuia, { uUmbral: 0 }, { uT: 'red' }); tri(); des('ga', 'gb', 2.6, 0); destino('gc', a, b); usar(pGuia, { uUmbral: 1 }, { uT: 'gb' }); tri(); des('gc', 'guia', 1.6, 0); des('red', 'halo', 1.1, .8); des('red', 'bl0', 2.2, .62); des('bl0', 'bloom', 6.5, 0);
       if (ultCurva !== c.curvas) { ultCurva = c.curvas; const R = [0, 1, 2].map(i => curva(c.curvas?.[i] ?? c.curvas?.[0] ?? [[0, 0], [1, 1]])), d = new Float32Array(1024); for (let i = 0; i < 256; i++) for (let k = 0; k < 3; k++) d[i * 4 + k] = R[k][i]; datos('curvas', 256, 1, d); }
       if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
-      const { marco, curvas, bn, digital: dg, ...num } = c, f = e.fuerza ?? 0, pro = e.pro ? { ...PRO0, ...e.pro } : PRO0, au = e.auto ?? { ev: 0, wb: [1, 1, 1], ruido: 0 };
+      const { marco, curvas, bn, digital: dc, ...num } = c, f = e.fuerza ?? 0, movil = hayLuz && !(dc && f > 0) ? e.luz?.movil : null, dg = movil ?? dc, fd = movil ? Math.min(1, (e.luz.fuerza ?? 1) * 1.5) : f, // de noche y con flash, la foto entera pierde algo de detalle
+        pro = e.pro ? { ...PRO0, ...e.pro } : PRO0, au = e.auto ?? { ev: 0, wb: [1, 1, 1], ruido: 0 };
       const revelar = (an, al) => { usar(pCam, { ...AJUSTES0, ...e.ajustes, ...num, ...pro, uPro: e.pro ? e.fPro ?? 1 : 0, aEv: au.ev, aWb: au.wb, aRuido: au.ruido ?? 0, aQuema: au.quema ?? 0, bn: bn ?? [0, 0, 0], uBN: bn ? 1 : 0, uCam: f, uTam: [an, al], uMarco: mk, uHayDeco: hayDeco && !e.sinDeco ? 1 : 0 }, { uEsc: 'esc', uBase: 'base', uHalo: 'halo', uBloom: 'bloom', uCurvas: 'curvas', uRuidoT: 'ruido', uDeco: 'deco', uGuia: 'guia', uMasc: 'masc' }); tri(); };
       const pantalla = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); };
-      if (!dg || f <= 0) { pantalla(); revelar(W, H); return; }
+      if (!dg || fd <= 0) { pantalla(); revelar(W, H); return; }
       const z = dg.lado / Math.max(w, h), dw = Math.max(16, Math.round(w * z)), dh = Math.max(16, Math.round(h * z)), D = digitales();
-      if (f < 1) { pantalla(); revelar(W, H); }
+      if (fd < 1) { pantalla(); revelar(W, H); }
       destino('d0', dw, dh); revelar(dw, dh);
       destino('d1', dw, dh); usar(D.sen, { nr: dg.nr ?? 0, afil: dg.afil ?? 0, croma: dg.croma ?? 0, purpura: dg.purpura ?? 0 }, { uT: 'd0' }); tri();
       let de = 'd1', a2 = 'd0'; for (const P of D.j) { destino(a2, dw, dh); usar(P, { uQ: dg.jpeg ?? 75 }, { uT: de }); tri(); [de, a2] = [a2, de]; }
-      pantalla(); if (f < 1) { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, f); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); }
+      pantalla(); if (fd < 1) { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, fd); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); }
       usar(D.fin, {}, { uT: de }); tri(); gl.disable(gl.BLEND);
     },
   };
