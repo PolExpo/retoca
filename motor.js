@@ -51,7 +51,7 @@ void main(){
   if(uCielo>0.&&SO.a>.002){ // cuánto cielo se ve en este punto, entre ramas, cables y pelo; lo demás se queda como estaba
     vec4 FO=texture(uFo,v),SN=texture(uSn,v); vec3 S=SO.rgb,ds=S-FO.rgb,cf=c-FO.rgb; float q=dot(ds,ds)+1e-5,a=clamp(dot(cf,ds)/q,0.,1.),er=length(cf-a*ds)/sqrt(q),cl=smoothstep(.0,.12,length(sqrt(S)-sqrt(FO.rgb)));
     a*=1.-smoothstep(.3,.75,er); a=mix(smoothstep(.35,.65,FO.a),a,cl); a=max(a,smoothstep(.9,1.,FO.a)); a*=1.-smoothstep(.985,1.,M)*(1.-FO.a);
-    vec3 cielo=mix(bic(uIA,v).rgb,SN.rgb,SN.a)*exp2(uGan),fino=clamp((c-textureLod(uFoto,v,1.2).rgb)/max(S,.02),-.02,.02)*S;
+    vec3 cielo=mix(bic(uIA,v).rgb,SN.rgb,SN.a)*exp2(uGan),fino=(c-textureLod(uFoto,v,1.2).rgb)/max(S,.02); fino*=S*(1.-smoothstep(.012,.03,length(fino))); // solo el grano: los bordes de las nubes de antes no
     float per=smoothstep(.02,.5,M); vec3 g=mix(D.rgb,d,per),resto=max(c-a*S,0.);
     float k=1.1*FO.b/max(max(FO.r,FO.g),.004)+.04,t=(resto.b-k*max(resto.r,resto.g))/max(S.b-k*max(S.r,S.g),.02); // el azul que se cuela en el pelo también es cielo
     t=clamp(t,0.,1.-a)*step(.03,S.b-k*max(S.r,S.g))*cl; a+=t; resto=max(resto-t*S,0.);

@@ -32,6 +32,13 @@ const dato = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
 const pausa = ms => new Promise(r => setTimeout(r, ms));
 export class Fallo extends Error { constructor(tipo) { super(tipo); this.tipo = tipo; } }
 
+// Con el cielo negro no se distingue el pelo del cielo: mejor avisar que dejar un cerco (y no se gasta una luz)
+export function esNoche(base) {
+  const w = 48, h = Math.max(8, Math.round(48 * base.height / base.width)), d = dato(lienzo(base, w, h)), n = w * Math.round(h * .3); let s = 0;
+  for (let i = 0; i < n; i++) if (.3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2] < 48) s++;
+  return s > n * .6;
+}
+
 // Envía una copia pequeña de la foto y recibe la misma foto con otra luz
 export async function pedirLuz(base, id, semilla, clave) {
   const k = 496 / Math.max(base.width, base.height), m = v => Math.max(128, Math.round(v * k / 16) * 16), w = m(base.width), h = m(base.height);

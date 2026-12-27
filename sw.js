@@ -1,6 +1,6 @@
 // Guarda la web en el móvil para que funcione sin internet. Los modelos .onnx los guarda ia.js.
 // Al cambiar cualquier archivo, sube el número de versión.
-const V = 'web-v4';
+const V = 'web-v5';
 const LUCES = ['flash', 'guirnalda', 'atardecer', 'azul', 'sol', 'bonita', 'farola', 'neon'].map(l => `luces/${l}.jpg`);
 const ARCHIVOS = ['./', 'estilo.css', 'app.js', 'motor.js', 'camaras.js', 'acabados.js', 'cara.js', 'luces.js', 'luz.js', 'ia.js', 'nitidez.js', 'modelos/nitidez.bin', 'manifest.webmanifest', 'icono-192.png', 'icono-512.png', 'icono-180.png',
   'lib/ort.wasm.min.mjs', 'lib/ort-wasm-simd-threaded.mjs', 'lib/ort-wasm-simd-threaded.wasm', ...LUCES];

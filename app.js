@@ -1,7 +1,7 @@
 import { crearMotor, AJUSTES0 } from './motor.js';
 import { CAMARAS, FAMILIAS } from './camaras.js';
 import { ACABADOS, medir } from './acabados.js';
-import { LUCES, ACTIVAS, MOMENTOS, pedirLuz, aplicarLuz, parametros } from './luces.js';
+import { LUCES, ACTIVAS, MOMENTOS, pedirLuz, esNoche, aplicarLuz, parametros } from './luces.js';
 
 const $ = id => document.getElementById(id);
 const AJUSTES = [['brillo', 'Brillo', -1], ['sombras', 'Aclarar sombras', -1], ['luces', 'Suavizar luces', 0], ['contraste', 'Contraste', -1], ['calidez', 'Frío o cálido', -1], ['viveza', 'Viveza', -1], ['nitidez', 'Detalle', 0]];
@@ -102,7 +102,7 @@ const persona = async () => silueta || await buscando?.catch(() => null) || busc
 /* ---------- luces ---------- */
 const FALLOS = {
   clave: 'Este enlace no tiene permiso para las luces. Ábrelo con el enlace completo que te enviaron.',
-  cuota: 'Por hoy se han acabado las luces gratis. Vuelven mañana. Lo demás funciona igual.',
+  cuota: 'Se han acabado las luces gratis por ahora. Vuelven solas, como mucho en un día. Lo demás funciona igual.',
   rechazo: 'La IA no ha querido usar esta luz con esta foto. Prueba con otra.',
   red: 'Para las luces hace falta internet. Conéctate y prueba otra vez.',
   lenta: 'Ahora mismo va muy lento. Prueba dentro de un rato.',
@@ -117,6 +117,7 @@ async function ponerLuz(id, version = 1) {
   if (ocupado) return;
   if (!id) return cambiar({ ...p, luz: null });
   const llave = id + version, L = LUCES.find(l => l.id === id), mio = turno;
+  if (L.op?.cielo && esNoche(base)) return avisar('Para cambiar el cielo hace falta una foto de día. En esta, prueba las luces de noche.');
   if (!capas.has(llave)) {
     if (!await pedirPermiso()) return;
     document.querySelectorAll('.tira[data-l]').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === id));

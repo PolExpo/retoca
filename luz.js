@@ -113,12 +113,12 @@ function buscarCielo(o, Lo, P, w, h) {
   return { R: Float32Array.from(R), abajo, area, G, ro, liso, azul: hayAzul };
 }
 // Nubes: manchas claras y de borde suave, rodeadas de cielo por casi todas partes (una torre blanca no lo está)
-function nubes(R, claras, G, w, h) {
+function nubes(R, claras, G, w, h, cerco = .7, borde = .5) {
   const n = w * h, visto = new Uint8Array(n);
   for (let i = 0; i < n; i++) if (claras[i] && !R[i] && !visto[i]) {
     const z = [i]; visto[i] = 1; let con = 0, sin = 0, g = 0;
     for (let k = 0; k < z.length; k++) { const j = z[k], x = j % w; for (const q of [x ? j - 1 : -1, x < w - 1 ? j + 1 : -1, j - w, j + w]) { if (q < 0 || q >= n) continue; if (R[q]) { con++; g += G[q]; } else if (!claras[q]) sin++; else if (!visto[q]) { visto[q] = 1; z.push(q); } } }
-    if (z.length < n * .05 && con > (con + sin) * .7 && g < con * .5) for (const j of z) R[j] = 1;
+    if (z.length < n * .05 && con > (con + sin) * cerco && g < con * borde) for (const j of z) R[j] = 1;
   }
 }
 // En la foto de la IA, el cielo limpio es lo que se alcanza desde el centro del cielo sin cruzar ningún borde
@@ -167,6 +167,10 @@ export function pasarLuz(O, A, P, w, h, op = {}, PA = null) { // PA: silueta de 
     }
     const lc = new Float32Array(n), claras = new Uint8Array(n); for (let i = 0; i < n; i++) { lc[i] = Math.log2(E + .2126 * 2 ** ll[0][i] + .7152 * 2 ** ll[1][i] + .0722 * 2 ** ll[2][i]); claras[i] = P[i] < .04 && Lo[i] > lc[i] - .35 && ce.ro[i] > -.15 && cerca0[i] > .02 ? 1 : 0; }
     nubes(Rc, claras, ce.G, w, h);
+    // Azul que asoma entre nubes: no es liso, pero está dentro del cielo. Un pájaro o un cable son más oscuros que cualquier cielo
+    const tonos = []; for (let i = 0; i < n; i += 7) if (ce.R[i]) tonos.push(Lo[i]); const minimo = tonos.sort((x, y) => x - y)[tonos.length * .05 | 0] - .5;
+    for (let i = 0; i < n; i++) claras[i] = P[i] < .04 && Lo[i] > minimo && ce.ro[i] > -.15 ? 1 : 0;
+    nubes(Rc, claras, ce.G, w, h, .85, 9);
     { const den = Float32Array.from(Rc), l2 = o.map(c => extender(c.map(v => Math.log2(v + E)), den, 1, [1, 3, 8, 26, 80])); for (let c = 0; c < 3; c++) ll[c] = l2[c]; }
     So = ll.map(c => c.map(v => Math.max(0, 2 ** v - E)));
     vecino = suave(Rc, w, h, 9); // cerca del cielo
@@ -180,6 +184,7 @@ export function pasarLuz(O, A, P, w, h, op = {}, PA = null) { // PA: silueta de 
   for (let i = 0; i < n; i++) { const e = D[i] - md; Vp[i] = Pp[i] && Math.abs(e) < 1.1 ? 1 : 0; Dp[i] = amp * Math.max(-1, Math.min(1, e)); }
   const cp = [extender(Dp, Vp, sP), ...K.map(k => extender(k, Vp, sK))];
   const cf = [extender(mediana(D, w, h, 2, -8, 4, Pf), Pf, sF), ...K.map(k => extender(mediana(k, w, h, 4, -4, 2.5, Pf), Pf, 4))];
+  if (cielo && !Rc) for (let i = 0; i < n; i++) cf[0][i] = Math.min(.5, cf[0][i]); // sin cielo a la vista no se aclara el fondo: dejaría un cerco en el pelo
   if (fondo < 1) for (const z of cf) for (let i = 0; i < n; i++) z[i] *= fondo;
   let gan = 0; if (nivel != null) { // la IA no siempre ilumina igual de fuerte: se lleva a un nivel fijo
     const q = []; for (let i = 0; i < n; i += 5) if (Pf[i] && cf[0][i] > -3) q.push(cf[0][i]);
@@ -201,7 +206,7 @@ export function pasarLuz(O, A, P, w, h, op = {}, PA = null) { // PA: silueta de 
     const negro = Math.max(0, Math.min(1, (-2.6 - cf[0][i]) / 1.4)); // lo que queda casi a oscuras, mejor el fondo de la IA: sin relieves fantasma
     const otro = parecido ? Math.max(0, Math.min(1, (.30 - parecido[i]) / .22)) : 0; // la IA ha puesto ahí otra cosa
     fon[i * 4 + 3] = Math.max(Math.max(0, Math.min(1, (dm[i] - .05) / .10)), negro, otro) * Pf[i] * (cs ? Math.max(0, Math.min(1, (-1.5 - cs[i]) / .9)) : 1) * (fondo < 1 ? 0 : 1);
-    if (cielo) fon[i * 4 + 3] = Pf[i] * Math.max(0, Math.min(1, (dm[i] - .09) / .12)) * (Lw[i] + gan > Lo[i] + cf[0][i] ? 1 : 0); // solo las luces nuevas: farolas, ventanas, reflejos del sol
+    if (cielo) fon[i * 4 + 3] = !Rc ? 0 : Pf[i] * Math.max(0, Math.min(1, (dm[i] - .09) / .12)) * (Lw[i] + gan > Lo[i] + cf[0][i] ? 1 : 0); // solo las luces nuevas: farolas, ventanas, reflejos del sol
   }
   if (cielo) { const lejos = suave(P, w, h, 6), z = new Float32Array(n); for (let i = 0; i < n; i++) z[i] = fon[i * 4 + 3] * (1 - Math.min(1, lejos[i] * 12)); const zz = suave(z, w, h, 1); for (let i = 0; i < n; i++) fon[i * 4 + 3] = zz[i]; }
   // Junto a la persona, el color del fondo se va igualando al de la IA para que no quede un cerco
