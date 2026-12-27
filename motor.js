@@ -1,10 +1,12 @@
 // Dibuja la foto (WebGL2): 1) luz de la IA sobre la foto original, 2) óptica, película o sensor de cada cámara.
 export const AJUSTES0 = Object.freeze({ brillo: 0, contraste: 0, sombras: 0, luces: 0, calidez: 0, viveza: 0, nitidez: 0 });
+// Acabados profesionales: rango (aclara sombras y recupera luces), relieve, detalle fino, limpieza de ruido, exposición y blancos automáticos…
+export const PRO0 = Object.freeze({ pRango: 0, pRelieve: 0, pFino: 0, pLimpia: 0, pAuto: 0, pCurva: 0, pViveza: 0, pPiel: 0, pVin: 0, pCielo: 0, pMate: 0, pSujeto: 0, pTono: [1, 1, 1], pSombra: [0, 0, 0], pLuz: [0, 0, 0] });
 export const CAMARA0 = Object.freeze({
   ev: 0, wb: [1, 1, 1], mat: [1, 0, 0, 0, 1, 0, 0, 0, 1], curvas: null, bn: null,
   sat: 1, piel: 0, tonos: [0, 0, 0], sats: [1, 1, 1], tinteS: [0, 0, 0], tinteL: [0, 0, 0],
   halo: 0, haloCol: [1, .32, .08], bloom: 0, blando: 0, esquinas: 0, ca: 0, vin: 0, haz: 0,
-  grano: 0, granoT: 1, granoC: .35, ruido: 0, afilado: 0, marco: null,
+  grano: 0, granoT: 1, granoC: .35, ruido: 0, ruidoF: 1500, afilado: 0, desvio: 0, marco: null, digital: null,
 });
 const VS = `#version 300 es
 out vec2 v; void main(){ v=vec2((gl_VertexID<<1)&2,gl_VertexID&2); gl_Position=vec4(v*2.-1.,0,1); }`;
@@ -14,7 +16,7 @@ float luma(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;
 // v.y=0 es la primera fila de la foto en todas las texturas intermedias; solo la última pasada voltea.
 const LUZ = CAB + `
-uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uRel; uniform float uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb;
+uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uRel,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara;
 const float E=.0035;
 vec4 bic(sampler2D t,vec2 p){ // ampliación suave
   vec2 s=vec2(textureSize(t,0)),q=p*s-.5,f=fract(q); q-=f;
@@ -24,19 +26,38 @@ vec4 bic(sampler2D t,vec2 p){ // ampliación suave
     /(w12.x*w0.y+w0.x*w12.y+w12.x*w12.y+w3.x*w12.y+w12.x*w3.y);
 }
 void main(){
-  vec3 c=texture(uFoto,v).rgb; o=vec4(c,1); if(uFuerza<=0.) return;
+  vec3 c=texture(uFoto,v).rgb; vec2 k=(v-uCaja.xy)/uCaja.zw;
+  if(uCaja.z>0.&&all(greaterThan(k,vec2(0)))&&all(lessThan(k,vec2(1)))){ // retoque de la cara: granitos, arrugas, tono, ojos y dientes
+    vec4 f=(texture(uFino,k)-.49804)*2.008; f*=abs(f)*2.; vec3 u=(texture(uVivo,k).rgb-.49804)*2.008; u*=abs(u)*2.;
+    vec3 z=f.rgb*(1.-(1.-uCara.x)*(1.-uCara.x))+f.a*vec3(.88,1.05,1.16)*uCara.y+texture(uTono,k).rgb*uCara.z+u*uCara.w; c=max((c+.012)*exp2(clamp(z,-2.2,2.2))-.012,0.); }
+  o=vec4(c,1); if(uFuerza<=0.) return;
   float M=texture(uMasc,v).r,m=smoothstep(.15,.98,M),q=smoothstep(.3,1.,M);
   vec3 F=texture(uF,v).rgb,B=texture(uB,v).rgb,r=c-m*F-(1.-m)*B,fg=max(F+q*r,0.),bg=max(B+(1.-m)*r,0.);
   vec4 P=texture(uPer,v),D=bic(uFon,v);
   float t=log2(luma(fg)+E)-uMl;
   vec3 d=P.rgb+uBrillo*P.a+uCurva*(t>0.?.12*min(t,1.5):.32*max(t,-3.));
-  fg=max((fg+E)*exp2(d*uFuerza)-E,0.); bg=max((bg+E)*exp2(D.rgb*uFuerza)-E,0.);
+  vec4 lo=texture(uLoc,v); D.rgb+=clamp(lo.x*(log2(luma(bg)+E)-lo.y),-1.8,1.); d+=clamp(lo.z*(log2(luma(fg)+E)-lo.w),-.8,.8);
+  vec3 bg0=bg; fg=max((fg+E)*exp2(d*uFuerza)-E,0.); bg=max((bg+E)*exp2(D.rgb*uFuerza)-E,0.);
   vec4 R=texture(uRel,v); bg=mix(bg,mix(texture(uIA,v).rgb,R.rgb,R.a)*exp2(uGan),clamp(D.a,0.,1.)*uFuerza);
   if(uSombra.z>0.){ // sombra del flash: la propia silueta, desplazada, un poco más blanda cuanto más lejos
     float s=0.; for(int i=0;i<16;i++){ float a=float(i)*2.39996,z=sqrt((float(i)+.5)/16.)*.0045; s+=texture(uMasc,v-uSombra.xy*vec2(1.,uAsp)+vec2(cos(a),sin(a)*uAsp)*z).r; }
     float a=0.; for(int i=0;i<12;i++){ float g=float(i)*.5236; a+=texture(uMasc,v+vec2(cos(g),sin(g)*uAsp)*.012).r; } // contacto
     bg*=1.-uSombra.z*uFuerza*max(smoothstep(.12,.88,s/16.),.35*smoothstep(.0,.8,a/12.)); }
-  vec3 z=mix(bg,fg,m),zw=z*mix(vec3(1),uWb,uFuerza); zw*=(luma(z)+1e-4)/(luma(zw)+1e-4);
+  if(uBordeI.r+uBordeD.r+uBordeI.b+uBordeD.b>0.){ // luz desde detrás: enciende el contorno del pelo y los hombros, por cada lado con su color
+    float bi=0.,bd=0.; for(int i=0;i<18;i++){ float a=-.2+float(i%6)*.36,z=i<6?.004:i<12?.012:.027; vec2 d=vec2(cos(a),-sin(a)*uAsp)*z; bi+=texture(uMasc,v+vec2(-d.x,d.y)).r; bd+=texture(uMasc,v+d).r; }
+    float dentro=smoothstep(.1,.75,M); bi=dentro*pow(clamp(1.-bi/18.,0.,1.),1.8); bd=dentro*pow(clamp(1.-bd/18.,0.,1.),1.8);
+    float t=luma(c); fg+=uFuerza*(uBordeI*bi+uBordeD*bd)*mix(.16+2.6*t,.55,smoothstep(.05,.5,t)); }
+  vec3 z=mix(bg,fg,m); vec4 SO=texture(uSo,v);
+  if(uCielo>0.&&SO.a>.002){ // cuánto cielo se ve en este punto, entre ramas, cables y pelo; lo demás se queda como estaba
+    vec4 FO=texture(uFo,v),SN=texture(uSn,v); vec3 S=SO.rgb,ds=S-FO.rgb,cf=c-FO.rgb; float q=dot(ds,ds)+1e-5,a=clamp(dot(cf,ds)/q,0.,1.),er=length(cf-a*ds)/sqrt(q),cl=smoothstep(.0,.12,length(sqrt(S)-sqrt(FO.rgb)));
+    a*=1.-smoothstep(.3,.75,er); a=mix(smoothstep(.35,.65,FO.a),a,cl); a=max(a,smoothstep(.9,1.,FO.a)); a*=1.-smoothstep(.985,1.,M)*(1.-FO.a);
+    vec3 cielo=mix(bic(uIA,v).rgb,SN.rgb,SN.a)*exp2(uGan),fino=clamp((c-textureLod(uFoto,v,1.2).rgb)/max(S,.02),-.02,.02)*S;
+    float per=smoothstep(.02,.5,M); vec3 g=mix(D.rgb,d,per),resto=max(c-a*S,0.);
+    float k=1.1*FO.b/max(max(FO.r,FO.g),.004)+.04,t=(resto.b-k*max(resto.r,resto.g))/max(S.b-k*max(S.r,S.g),.02); // el azul que se cuela en el pelo también es cielo
+    t=clamp(t,0.,1.-a)*step(.03,S.b-k*max(S.r,S.g))*cl; a+=t; resto=max(resto-t*S,0.);
+    vec3 n=resto*exp2(g*uFuerza)*(1.-smoothstep(.9,1.,FO.a))+a*mix(S,cielo,uFuerza)+smoothstep(.95,1.,FO.a)*fino*clamp(luma(cielo)/max(luma(S),.02),0.,.8)*.8;
+    z=mix(z,max(n,0.),SO.a); }
+  vec3 zw=z*mix(vec3(1),uWb,uFuerza); zw*=(luma(z)+1e-4)/(luma(zw)+1e-4);
   o=vec4(mix(c,zw,smoothstep(0.,.12,uFuerza)),1);
 }`;
 const REDU = CAB + `uniform sampler2D uT; uniform float uUmbral;
@@ -45,8 +66,10 @@ const DESEN = CAB + `uniform sampler2D uT; uniform vec2 uPaso; uniform float uUm
 vec3 g(vec2 p){ vec3 c=texture(uT,p).rgb; if(uUmbral>0.){ float l=max(c.r,max(c.g,c.b)); c*=smoothstep(uUmbral*.6,uUmbral*1.5,l); c=min(c,4.); } return c; }
 void main(){ vec3 s=g(v)*.1964826; float w[6]=float[](.1748,.1210,.0656,.0278,.0092,.0024);
   s=g(v)*.1994; for(int i=1;i<=6;i++){ s+=(g(v+uPaso*float(i))+g(v-uPaso*float(i)))*w[i-1]; } o=vec4(s,1); }`;
+const GUIA = CAB + `uniform sampler2D uT; uniform float uUmbral;
+void main(){ vec3 c=texture(uT,v).rgb; if(uUmbral<.5){ float l=(log2(luma(c)+.004)+8.)*.1; o=vec4(l,l*l,0,1); } else { float s=max(c.g-c.r*c.r,0.),a=s/(s+.0016); o=vec4(a,c.r*(1.-a),0,1); } }`;
 const CAM = CAB + `
-uniform sampler2D uEsc,uBase,uHalo,uBloom,uCurvas,uRuidoT,uDeco; uniform vec2 uTam; uniform vec4 uMarco; uniform float uCam,uHayDeco;
+uniform sampler2D uEsc,uBase,uHalo,uBloom,uCurvas,uRuidoT,uDeco,uGuia,uMasc; uniform float uPro,pRango,pRelieve,pFino,pLimpia,pAuto,pCurva,pViveza,pPiel,pVin,pCielo,pMate,pSujeto,aEv,aRuido,aQuema,desvio,ruidoF; uniform vec3 pTono,pSombra,pLuz,aWb; uniform vec2 uTam; uniform vec4 uMarco; uniform float uCam,uHayDeco;
 uniform float brillo,contraste,sombras,luces,calidez,viveza,nitidez;
 uniform float ev,sat,piel,halo,bloom,blando,esquinas,ca,vin,haz,grano,granoT,granoC,ruido,afilado,uBN;
 uniform vec3 wb,bn,tonos,sats,tinteS,tinteL,haloCol; uniform mat3 mat;
@@ -66,23 +89,39 @@ void main(){
   vec2 dir=(p-.5)*ca*uCam*r2*.012; float R=(blando+esquinas*r2*r2)*uCam*.0016;
   vec3 c=vec3(E(p+dir).r,E(p).g,E(p-dir).b);
   if(R*alto>.35){ vec3 s=c; for(int i=0;i<12;i++){ float a=float(i)*2.39996,z=sqrt((float(i)+.7)/12.)*R; vec2 q=p+vec2(cos(a)/asp,sin(a))*z; s+=vec3(E(q+dir).r,E(q).g,E(q-dir).b); } c=s/13.; }
-  float af=afilado*uCam+max(nitidez,0.)*.9;
+  float li=pLimpia*uPro*aRuido; if(li>.01){ // quita el ruido sin borrar los bordes
+    float g=pow(max(luma(c),1e-5),.4545),w=1.,sg=.03+.06*li; vec3 s=c; for(int i=0;i<20;i++){ float a=float(i)*2.39996,z=sqrt((float(i)+.7)/20.)*max(3.2*px.y,.0032); vec3 q=E(p+vec2(cos(a)/asp,sin(a))*z); float e=(pow(max(luma(q),1e-5),.4545)-g)/sg,k=exp(-e*e); s+=q*k; w+=k; } c=mix(c,s/w,min(1.,li*1.3)); }
+  float pielD=smoothstep(1.02,1.25,c.r/max(c.g,1e-4))*smoothstep(3.6,2.2,c.r/max(c.g,1e-4))*smoothstep(.95,1.15,c.g/max(c.b,1e-4)); // parece piel
+  float af=afilado*uCam+max(nitidez,0.)*.9+pFino*uPro*(1.-.55*pielD)*(1.-.75*aRuido);
   if(af>.001){ float e=max(1.,alto/1500.); vec2 d=px*e; vec3 b=(E(p+vec2(d.x,0))+E(p-vec2(d.x,0))+E(p+vec2(0,d.y))+E(p-vec2(0,d.y)))*.25;
-    float g0=pow(max(luma(c),1e-5),.4545),g1=pow(max(luma(b),1e-5),.4545),q=clamp((g0-g1)*af*1.6,-.12,.12); q*=smoothstep(.004,.02,abs(g0-g1)); c*=pow(max(g0+q,1e-4)/max(g0,1e-4),2.2); }
+    float g0=pow(max(luma(c),1e-5),.4545),g1=pow(max(luma(b),1e-5),.4545),q=clamp((g0-g1)*af*1.6,-.12,.12); q=mix(q,q>0.?q/(1.+q*14.):q/(1.-q*5.),uPro); q*=smoothstep(.004,.02,abs(g0-g1)); c*=pow(max(g0+q,1e-4)/max(g0,1e-4),2.2); }
   // --- ajustes de la persona
   vec3 ba=texture(uBase,p).rgb; float lb=log2(luma(ba)+.004),lp=log2(luma(c)+.004),lm=mix(lb,lp,.35);
+  vec2 gu=texture(uGuia,p).rg; float le=clamp((gu.x*(lp+8.)*.1+gu.y)*10.-8.,-8.,3.); lm=le;
   c*=exp2(brillo*1.4+sombras*1.3*smoothstep(-1.6,-5.,lm)*smoothstep(-8.5,-6.,lm)*1.2-luces*1.1*smoothstep(-2.4,-.1,lm));
+  if(uPro>0.){
+    float e0=aEv*pAuto*(aEv>0.?1.-.65*smoothstep(-2.6,-.8,le):1.),l2=le+e0; c*=mix(vec3(1),aWb,pAuto*uPro)*exp2(uPro*(e0+pRango*(1.5*smoothstep(-2.4,-5.2,l2)*smoothstep(-9.,-6.5,l2)-.5*smoothstep(-1.7,-.8,l2)*(1.-smoothstep(-.7,-.12,l2)))));
+    float sj=smoothstep(.2,.95,texture(uMasc,p).r); c*=exp2(uPro*pSujeto*(sj*.42*smoothstep(-.7,-2.2,l2)-.4*(1.-sj)*smoothstep(-.9,-2.6,l2)));
+    float d=clamp(lp-le,-1.2,1.2),f=pRelieve*uPro*(1.-.6*pielD)*smoothstep(-7.5,-4.5,le); c*=exp2(f*d*.9);
+    float az=smoothstep(1.12,1.7,c.b/max(c.r,1e-4)); c*=mix(vec3(1),vec3(.80,.90,.98),pCielo*uPro*az*smoothstep(-4.,-1.5,le));
+    c*=mix(vec3(1),pTono,uPro); }
   if(nitidez>0.) c*=exp2(clamp(lp-lb,-1.,1.)*nitidez*.22);
   c*=mix(vec3(1),calidez>0.?vec3(1.16,1.01,.76):vec3(.82,.98,1.2),abs(calidez));
   // --- halos de luz
-  c+=max(texture(uHalo,p).rgb-luma(c)*.85,0.)*haloCol*halo*uCam*1.5+max(texture(uBloom,p).rgb-c*.6,0.)*bloom*uCam; // solo alrededor de las luces, no dentro
+  if(desvio*uCam>0.) c*=mix(vec3(1),mix(vec3(1.05,.97,1.02),vec3(.93,1.04,.96),smoothstep(.05,.9,r2)),desvio*uCam);
+  c+=max(texture(uHalo,p).rgb-luma(c)*.85,0.)*haloCol*halo*uCam*1.5+max(texture(uBloom,p).rgb-c*.6,0.)*bloom*uCam*(1.-.6*aQuema); // solo alrededor de las luces, no dentro
   // --- exposición y luz de flash de la cámara
-  float vi=1.-vin*uCam*smoothstep(.08,1.25,r2); vi*=mix(1.,mix(1.12,.55,smoothstep(.0,.95,r2)),haz*uCam);
-  c*=exp2(ev*uCam)*vi*mix(vec3(1),wb,uCam);
+  float vi=(1.-vin*uCam*smoothstep(.08,1.25,r2))*(1.-pVin*uPro*smoothstep(.1,1.2,r2)); vi*=mix(1.,mix(1.12,.55,smoothstep(.0,.95,r2)),haz*uCam);
+  c*=exp2(uCam*(ev-.55*aQuema*(1.-smoothstep(.55,.97,max(c.r,max(c.g,c.b))))))*vi*mix(vec3(1),wb,uCam);
   c=max(mix(c,mat*c,uCam),0.);
   float bw=uBN*uCam; if(bw>0.) c=mix(c,vec3(dot(c,bn)),bw);
   // --- revelado
   vec3 h=max(c-.75,0.); c=min(c,.75)+.25*(1.-exp(-h/.25)); c=clamp(aG(c),0.,1.);
+  if(uPro>0.){ // revelado profesional: curva suave con los negros y los blancos en su sitio
+    float y=dot(c,vec3(.3,.59,.11)),s=y*y*(3.-2.*y),y2=mix(y,s,pCurva*uPro); y2=mix(y2,.035+y2*.945,pMate*uPro); c=mix(c+(y2-y),c*(y2+.002)/(y+.002),.6);
+    float q=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b)); y=dot(c,vec3(.3,.59,.11)); c=mix(vec3(y),c,1.+pViveza*uPro*(1.-.75*q)*(1.-.6*pielD));
+    c=mix(c,vec3(y)*vec3(1.13,.975,.87)+(c-vec3(y)*vec3(1.13,.975,.87))*.86,pPiel*uPro*pielD); // tono de piel limpio
+    c+=uPro*(pSombra*(1.-y)*(1.-y)+pLuz*y*y); c=clamp(c,0.,1.); }
   vec3 z=vec3(texture(uCurvas,vec2(c.r*.99609+.00195,.5)).r,texture(uCurvas,vec2(c.g*.99609+.00195,.5)).g,texture(uCurvas,vec2(c.b*.99609+.00195,.5)).b);
   c=mix(c,z,uCam);
   vec3 S=c*c*(3.-2.*c); c=contraste>0.?mix(c,S,contraste*.8):mix(c,vec3(.48)+(c-.48)*.6,-contraste);
@@ -91,16 +130,41 @@ void main(){
     H.x=fract(H.x+uCam*(tonos.x*wr+tonos.y*wg+tonos.z*wb2+piel*wp*.03)); H.y*=mix(1.,1.+(sats.x-1.)*wr+(sats.y-1.)*wg+(sats.z-1.)*wb2,uCam);
     c=rgb(vec3(H.x,clamp(H.y,0.,1.),H.z));
     float y=dot(c,vec3(.3,.59,.11)),q=max(c.r,max(c.g,c.b))-min(c.r,min(c.g,c.b)); float vv=viveza>0.?1.+viveza*(1.-.7*q)*mix(.85,.45,wp):1.+viveza;
-    c=mix(vec3(y),c,mix(1.,sat,uCam)*vv);
+    c=mix(vec3(y),c,mix(1.,sat,uCam)*vv*(1.-.32*uCam*(1.-smoothstep(.04,.26,y)))); // en lo oscuro, menos color
+    { float M=max(c.r,max(c.g,c.b)),S=1.-min(c.r,min(c.g,c.b))/max(M,1e-3),t=min(mix(.84,.7,smoothstep(.0,.05,c.b-max(c.r,c.g))),mix(1.,.5,wp*pielD)),l=S>t?t+(1.-t)*.62*(1.-exp(-(S-t)/((1.-t)*.62))):S; y=dot(c,vec3(.3,.59,.11)); if(S>t) c=mix(c,mix(vec3(M),c,l/S),max(uCam,uPro)); } // ningún color llega a parecer fluorescente
   }
   float y=clamp(dot(c,vec3(.3,.59,.11)),0.,1.); c+=uCam*(tinteS*(1.-y)*(1.-y)+tinteL*y*y);
   // --- grano de película y ruido de sensor
   if(grano*uCam>.001){ vec2 q=p*vec2(asp,1.)*(1150./granoT)/512.; vec3 n=texture(uRuidoT,q).rgb-.5; n=mix(vec3(n.r),n,granoC*(1.-bw)); c+=n*grano*uCam*(.30+.70*smoothstep(1.02,.45,y))*smoothstep(-.12,.22,y)*.55; }
-  if(ruido*uCam>.001){ vec2 q=p*vec2(asp,1.)*1500./512.; float s=smoothstep(.85,.05,y); vec3 n=texture(uRuidoT,q+.37).rgb-.5,m=texture(uRuidoT,q*.23+.11).rgb-.5; c+=(vec3(n.g)*.22+(n-n.g)*.14+(m-dot(m,vec3(.333)))*.16*s)*ruido*uCam*(.35+.65*s)*smoothstep(-.05,.12,y+.03); }
+  if(ruido*uCam>.001){ vec2 q=p*vec2(asp,1.)*ruidoF/512.; float s=smoothstep(.85,.05,y); vec3 n=texture(uRuidoT,q+.37).rgb-.5,m=texture(uRuidoT,q*.23+.11).rgb-.5; c+=(vec3(n.g)*.22+(n-n.g)*.14+(m-dot(m,vec3(.333)))*.16*s)*ruido*uCam*(.35+.65*s)*smoothstep(-.05,.12,y+.03); }
   if(uHayDeco>0.){ vec4 d=texture(uDeco,p); c=mix(c,vec3(1),0.)*(1.-d.a)+d.rgb; }
   c+=(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)/255.;
   o=vec4(clamp(c,0.,1.),1);
 }`;
+
+// Cámaras digitales antiguas: el procesador de la cámara (ruido, nitidez, color) y después un JPEG auténtico de bloques de 8×8
+const SENSOR = CAB + `uniform sampler2D uT; uniform float nr,afil,croma,purpura;
+vec3 Y(vec3 c){ return vec3(dot(c,vec3(.299,.587,.114)),dot(c,vec3(-.1687,-.3313,.5)),dot(c,vec3(.5,-.4187,-.0813))); }
+void main(){ vec2 e=1./vec2(textureSize(uT,0)); vec3 rgb0=texture(uT,v).rgb,c=Y(rgb0),s=c; float w=1.,sg=.02+.09*nr;
+  for(int i=0;i<16;i++){ float a=float(i)*2.39996,z=sqrt((float(i)+.7)/16.)*(1.+2.2*nr); vec3 q=Y(texture(uT,v+vec2(cos(a),sin(a))*z*e).rgb); float d=(q.x-c.x)/sg,k=exp(-d*d); s+=q*k; w+=k; }
+  float y=mix(c.x,s.x/w,min(1.,nr*1.4)),b=0.; vec2 k=vec2(0); float t=0.;
+  for(int i=-4;i<=4;i++){ float g=exp(-float(i*i)/7.); vec3 q=Y(texture(uT,v+vec2(float(i)*(.6+croma),0)*e).rgb),r=Y(texture(uT,v+vec2(0,float(i)*(.6+croma*.35))*e).rgb); k+=(q.yz+r.yz)*g; t+=2.*g; } k/=t;
+  for(int i=0;i<8;i++){ float a=float(i)*.7854; b+=Y(texture(uT,v+vec2(cos(a),sin(a))*1.5*e).rgb).x; } b/=8.;
+  float h=(c.x-b)*afil; y+=clamp(h,-.22,.22);
+  if(purpura>0.){ float m=0.; for(int i=0;i<16;i++){ float a=float(i)*.3927,z=i%2==0?2.:4.5; vec3 q=texture(uT,v+vec2(cos(a),sin(a))*z*e).rgb; m=max(m,smoothstep(.9,1.,min(q.r,min(q.g,q.b)))); } float q=purpura*m*smoothstep(.85,.35,c.x); k+=vec2(.13,.055)*q; y+=.03*q; }
+  o=vec4(y,k,1); }`;
+const JPEG = paso => `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D; uniform sampler2D uT; uniform float uQ; out vec4 o;
+const int L[64]=int[64](16,11,10,16,24,40,51,61,12,12,14,19,26,58,60,55,14,13,16,24,40,57,69,56,14,17,22,29,51,87,80,62,18,22,37,56,68,109,103,77,24,35,55,64,81,104,113,92,49,64,78,87,103,121,120,101,72,92,95,98,112,100,103,99);
+const int C[64]=int[64](17,18,24,47,99,99,99,99,18,21,26,66,99,99,99,99,24,26,56,99,99,99,99,99,47,66,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99,99);
+vec3 T(ivec2 p){ ivec2 m=textureSize(uT,0)-1; ${paso === 0 ? 'vec3 a=texelFetch(uT,min(p,m),0).rgb; ivec2 c=(p/2)*2; vec2 k=texelFetch(uT,min(c,m),0).yz+texelFetch(uT,min(c+ivec2(1,0),m),0).yz+texelFetch(uT,min(c+ivec2(0,1),m),0).yz+texelFetch(uT,min(c+1,m),0).yz; return vec3(a.x-.5,k*.25)*255.;' : 'return texelFetch(uT,min(p,m),0).rgb;'} }
+void main(){ ivec2 p=ivec2(gl_FragCoord.xy); int k=p.${paso === 0 || paso === 3 ? 'x' : 'y'}&7; ivec2 b=p; b.${paso === 0 || paso === 3 ? 'x' : 'y'}-=k; vec3 s=vec3(0);
+  for(int n=0;n<8;n++){ ivec2 q=b; q.${paso === 0 || paso === 3 ? 'x' : 'y'}+=n; int f=${paso < 2 ? 'k' : 'n'},z=${paso < 2 ? 'n' : 'k'}; s+=T(q)*cos(float((2*z+1)*f)*.19634954)*(f==0?.35355339:.5); }
+  ${paso === 1 ? 'int i=(p.y&7)*8+(p.x&7); float e=uQ<50.?50./uQ:2.-uQ*.02; vec3 q=max(vec3(1),floor(vec3(L[i],C[i],C[i])*e+.5)); s=floor(s/q+.5)*q;' : ''}
+  ${paso === 3 ? 's=s/255.+vec3(.5,0,0); s=vec3(s.x+1.402*s.z,s.x-.344136*s.y-.714136*s.z,s.x+1.772*s.y);' : ''} o=vec4(s,1); }`;
+const FIN = CAB + `uniform sampler2D uT;
+vec3 f(vec2 p){ vec2 s=vec2(textureSize(uT,0)),q=p*s-.5,t=fract(q); q=(floor(q)+.5+t*t*(3.-2.*t))/s; return mix(texture(uT,p).rgb,texture(uT,q).rgb,.45); }
+void main(){ o=vec4(clamp(f(v)+(fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))))-.5)/255.,0.,1.),1); }`;
 
 function curva(ptos) { // interpolación monótona por puntos (0-1)
   const n = ptos.length, x = ptos.map(p => p[0]), y = ptos.map(p => p[1]), d = [], m = [];
@@ -136,10 +200,10 @@ export function crearMotor(canvas) {
     const u = {}, n = gl.getProgramParameter(P, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P, i); u[a.name] = { l: gl.getUniformLocation(P, a.name), t: a.type }; }
     return { P, u };
   };
-  const pLuz = programa(LUZ), pRedu = programa(REDU), pDes = programa(DESEN), pCam = programa(CAM);
+  const pLuz = programa(LUZ), pRedu = programa(REDU), pDes = programa(DESEN), pCam = programa(CAM), pGuia = programa(GUIA); let pDig = null; const digitales = () => pDig ??= { sen: programa(SENSOR), j: [0, 1, 2, 3].map(k => programa(JPEG(k))), fin: programa(FIN) };
   const T = {}; // texturas por nombre
   const nueva = (n, min = gl.LINEAR, wrap = gl.CLAMP_TO_EDGE) => { const t = T[n] ??= gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, x] of [[gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, wrap], [gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, x); return t; };
-  const datos = (n, w, h, d) => { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.FLOAT, d); };
+  const datos = (n, w, h, d) => { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, d instanceof Uint16Array ? gl.HALF_FLOAT : gl.FLOAT, d); };
   const uno = (n, v) => datos(n, 1, 1, Float32Array.from(v));
   const usar = (p, vals, tex) => {
     gl.useProgram(p.P); let i = 0;
@@ -157,31 +221,41 @@ export function crearMotor(canvas) {
   };
   const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
   nueva('ruido', gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruidoTex()); gl.generateMipmap(gl.TEXTURE_2D);
-  let hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0;
+  const CAPAS = ['per', 'fon', 'rel', 'F', 'B', 'loc', 'so', 'fo', 'sn']; let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
   const m = {
     maximo: Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 3072),
     foto(c) { nueva('foto', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); prop = c.width / c.height; },
     masc(a) { nueva('masc'); if (a) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.W, a.H, 0, gl.RED, gl.UNSIGNED_BYTE, a.masc); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1)); },
     luz(l, img) { // resultado de pasarLuz + foto de la IA
-      hayLuz = !!l; if (!l) { for (const n of ['per', 'fon', 'rel', 'F', 'B']) uno(n, [0, 0, 0, 0]); return; }
-      for (const n of ['per', 'fon', 'rel', 'F', 'B']) datos(n, l.w, l.h, l[n]); ml = l.ml; gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
+      hayLuz = !!l; hayCielo = l?.hayCielo ? 1 : 0; if (!l) { for (const n of CAPAS) uno(n, [0, 0, 0, 0]); return; }
+      for (const n of CAPAS) datos(n, l.w, l.h, l[n]); ml = l.ml; gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
       nueva('ia', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
     },
+    cara(r) { cj = r?.caja ?? [0, 0, 0, 0]; if (!r) return; for (const n of ['fino', 'vivo']) { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, r[n]); } datos('tono', r.tw, r.th, r.tono); },
     deco(c) { hayDeco = c ? 1 : 0; if (!c) return; nueva('deco'); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false); },
     // e = { luz: {fuerza, brillo, curva}, camara, fuerza, ajustes }
     pintar(e, w, h) {
       const c = { ...CAMARA0, ...e.camara }, mk = e.camara?.marco && e.fuerza > 0 ? e.camara.marco : [0, 0, 0, 0], W = Math.round(w / (1 - mk[0] - mk[2])), H = Math.round(h / (1 - mk[1] - mk[3]));
       gl.disable(gl.BLEND);
-      destino('esc', w, h, true); usar(pLuz, { uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uWb: wb }, { uFoto: 'foto', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uRel: 'rel' }); tri();
+      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uWb: wb, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uRel: 'rel', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.esc); gl.generateMipmap(gl.TEXTURE_2D);
       const s = 448 / Math.max(w, h), a = Math.max(8, Math.round(w * s)), b = Math.max(8, Math.round(h * s));
       destino('red', a, b); usar(pRedu, { uUmbral: 0 }, { uT: 'esc' }); tri();
       const des = (o, d, r, um) => { destino('tmp', a, b); usar(pDes, { uPaso: [r / a, 0], uUmbral: um }, { uT: o }); tri(); destino(d, a, b); usar(pDes, { uPaso: [0, r / b], uUmbral: 0 }, { uT: 'tmp' }); tri(); };
-      des('red', 'base', 3.2, 0); des('red', 'halo', 1.1, .8); des('red', 'bl0', 2.2, .62); des('bl0', 'bloom', 6.5, 0);
+      des('red', 'base', 3.2, 0); destino('ga', a, b); usar(pGuia, { uUmbral: 0 }, { uT: 'red' }); tri(); des('ga', 'gb', 2.6, 0); destino('gc', a, b); usar(pGuia, { uUmbral: 1 }, { uT: 'gb' }); tri(); des('gc', 'guia', 1.6, 0); des('red', 'halo', 1.1, .8); des('red', 'bl0', 2.2, .62); des('bl0', 'bloom', 6.5, 0);
       if (ultCurva !== c.curvas) { ultCurva = c.curvas; const R = [0, 1, 2].map(i => curva(c.curvas?.[i] ?? c.curvas?.[0] ?? [[0, 0], [1, 1]])), d = new Float32Array(1024); for (let i = 0; i < 256; i++) for (let k = 0; k < 3; k++) d[i * 4 + k] = R[k][i]; datos('curvas', 256, 1, d); }
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null); if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; } gl.viewport(0, 0, W, H);
-      const { marco, curvas, bn, ...num } = c;
-      usar(pCam, { ...AJUSTES0, ...e.ajustes, ...num, bn: bn ?? [0, 0, 0], uBN: bn ? 1 : 0, uCam: e.fuerza ?? 0, uTam: [W, H], uMarco: mk, uHayDeco: hayDeco && !e.sinDeco ? 1 : 0 }, { uEsc: 'esc', uBase: 'base', uHalo: 'halo', uBloom: 'bloom', uCurvas: 'curvas', uRuidoT: 'ruido', uDeco: 'deco' }); tri();
+      if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+      const { marco, curvas, bn, digital: dg, ...num } = c, f = e.fuerza ?? 0, pro = e.pro ? { ...PRO0, ...e.pro } : PRO0, au = e.auto ?? { ev: 0, wb: [1, 1, 1], ruido: 0 };
+      const revelar = (an, al) => { usar(pCam, { ...AJUSTES0, ...e.ajustes, ...num, ...pro, uPro: e.pro ? e.fPro ?? 1 : 0, aEv: au.ev, aWb: au.wb, aRuido: au.ruido ?? 0, aQuema: au.quema ?? 0, bn: bn ?? [0, 0, 0], uBN: bn ? 1 : 0, uCam: f, uTam: [an, al], uMarco: mk, uHayDeco: hayDeco && !e.sinDeco ? 1 : 0 }, { uEsc: 'esc', uBase: 'base', uHalo: 'halo', uBloom: 'bloom', uCurvas: 'curvas', uRuidoT: 'ruido', uDeco: 'deco', uGuia: 'guia', uMasc: 'masc' }); tri(); };
+      const pantalla = () => { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); };
+      if (!dg || f <= 0) { pantalla(); revelar(W, H); return; }
+      const z = dg.lado / Math.max(w, h), dw = Math.max(16, Math.round(w * z)), dh = Math.max(16, Math.round(h * z)), D = digitales();
+      if (f < 1) { pantalla(); revelar(W, H); }
+      destino('d0', dw, dh); revelar(dw, dh);
+      destino('d1', dw, dh); usar(D.sen, { nr: dg.nr ?? 0, afil: dg.afil ?? 0, croma: dg.croma ?? 0, purpura: dg.purpura ?? 0 }, { uT: 'd0' }); tri();
+      let de = 'd1', a2 = 'd0'; for (const P of D.j) { destino(a2, dw, dh); usar(P, { uQ: dg.jpeg ?? 75 }, { uT: de }); tri(); [de, a2] = [a2, de]; }
+      pantalla(); if (f < 1) { gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, f); gl.blendFunc(gl.CONSTANT_ALPHA, gl.ONE_MINUS_CONSTANT_ALPHA); }
+      usar(D.fin, {}, { uT: de }); tri(); gl.disable(gl.BLEND);
     },
   };
   m.masc(null); m.luz(null);

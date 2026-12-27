@@ -1,14 +1,29 @@
 // Las luces: qué se le pide a la IA está en el servidor (RECETAS); aquí, cómo se pasa esa luz a la foto original.
+export const MOMENTOS = [['cielo', 'Cambiar el cielo'], ['dia', 'De día'], ['noche', 'De noche']];
 export const LUCES = [
-  { id: 'flash', nombre: 'Noche con flash', op: { nivel: -.1, soloNoche: true, tono: .5, tonoF: .45 }, luz: { curva: .75, brillo: .5, sombra: [.032, .012, .93] } },
-  { id: 'guirnalda', nombre: 'Bombillas', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
-  { id: 'atardecer', nombre: 'Atardecer', op: { blancos: .3, real: .5, tono: 1, sK: 16, amp: 1 } },
-  { id: 'azul', nombre: 'Anochecer', op: { blancos: .2, real: .6, tono: .9, sK: 16, amp: 1 } },
-  { id: 'sol', nombre: 'Día de sol', op: { real: .6, tono: .8, sK: 16, amp: 1 } },
-  { id: 'bonita', nombre: 'Luz suave', op: { fondo: .5, real: .6, tono: .8, sK: 20, amp: 1 } },
-  { id: 'farola', nombre: 'Farola', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
-  { id: 'neon', nombre: 'Neón', op: { real: .75, tono: 1, sK: 12, amp: 1 } },
+  { id: 'amanecer', g: 'cielo', nombre: 'Amanecer', op: { cielo: true, blancos: .25, real: .7, tono: .8, sK: 16, amp: 1 } },
+  { id: 'ocaso', g: 'cielo', nombre: 'Atardecer', op: { cielo: true, blancos: .2, real: .5, tono: 1, sK: 16, amp: 1 } },
+  { id: 'crepusculo', g: 'cielo', nombre: 'Anochecer', op: { cielo: true, blancos: .2, real: .9, tono: .9, sK: 16, amp: 1 } },
+  { id: 'rojo', g: 'cielo', nombre: 'Cielo rojo', op: { cielo: true, blancos: .35, real: .85, tono: .8, tonoF: .7, sK: 16, amp: 1 } },
+  { id: 'flash', g: 'noche', nombre: 'Noche con flash', op: { nivel: -.1, soloNoche: true, tono: .5, tonoF: .45 }, luz: { curva: .75, brillo: .5, sombra: [.032, .012, .93] } },
+  { id: 'guirnalda', g: 'noche', nombre: 'Bombillas', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
+  { id: 'atardecer', g: 'dia', nombre: 'Hora dorada', op: { blancos: .3, real: .5, tono: 1, sK: 16, amp: 1 } },
+  { id: 'azul', g: 'noche', nombre: 'Hora azul', op: { blancos: .2, real: .6, tono: .9, sK: 16, amp: 1 } },
+  { id: 'sol', g: 'dia', nombre: 'Día de sol', op: { real: .6, tono: .8, sK: 16, amp: 1 } },
+  { id: 'bonita', g: 'dia', nombre: 'Luz suave', op: { fondo: .5, real: .6, tono: .8, sK: 20, amp: 1 } },
+  { id: 'farola', g: 'noche', nombre: 'Farola', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
+  { id: 'neon', g: 'noche', nombre: 'Neón', op: { real: .75, tono: 1, sK: 12, amp: 1 } },
+  { id: 'velas', g: 'noche', nombre: 'Velas', op: { blancos: .3, real: .85, tono: 1, sK: 16, amp: 1 } },
+  { id: 'contraluz', g: 'dia', nombre: 'Contraluz', op: { blancos: .15, cara: -.25, real: .5, tono: 1, sK: 14, amp: 1 }, luz: { bordeI: [1.5, .95, .5], bordeD: [1.5, .95, .5] } },
+  { id: 'playa', g: 'dia', nombre: 'Playa', op: { real: .6, tono: .8, sK: 16, amp: 1 } },
+  { id: 'navidad', g: 'noche', nombre: 'Navidad', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
+  { id: 'luna', g: 'noche', nombre: 'Luna llena', op: { blancos: .35, real: .7, tono: .8, sK: 16, amp: 1 } },
+  { id: 'lluvia', g: 'dia', nombre: 'Tras la lluvia', op: { blancos: .2, real: .7, tono: 1, sK: 14, amp: 1 } },
+  { id: 'disco', g: 'noche', nombre: 'Discoteca', op: { real: .75, tono: 1, sK: 12, amp: 1 }, luz: { bordeI: [1.1, .1, 1.1], bordeD: [1.3, .7, .15] } },
 ];
+// Todavía en pruebas: no salen en la app hasta que queden naturales con todo tipo de fotos (al sacarlas: miniatura en luces/ y en sw.js)
+const EN_PRUEBAS = ['amanecer', 'ocaso', 'crepusculo', 'rojo', 'velas', 'contraluz', 'playa', 'navidad', 'luna', 'lluvia', 'disco'];
+export const ACTIVAS = LUCES.filter(l => !EN_PRUEBAS.includes(l.id));
 const NORMAL = { curva: .35, brillo: .25 };
 export const SERVIDOR = 'https://retoca-ia.polexpositored1.workers.dev';
 

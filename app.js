@@ -1,6 +1,7 @@
 import { crearMotor, AJUSTES0 } from './motor.js';
-import { CAMARAS } from './camaras.js';
-import { LUCES, pedirLuz, aplicarLuz, parametros } from './luces.js';
+import { CAMARAS, FAMILIAS } from './camaras.js';
+import { ACABADOS, medir } from './acabados.js';
+import { LUCES, ACTIVAS, MOMENTOS, pedirLuz, aplicarLuz, parametros } from './luces.js';
 
 const $ = id => document.getElementById(id);
 const AJUSTES = [['brillo', 'Brillo', -1], ['sombras', 'Aclarar sombras', -1], ['luces', 'Suavizar luces', 0], ['contraste', 'Contraste', -1], ['calidez', 'Frío o cálido', -1], ['viveza', 'Viveza', -1], ['nitidez', 'Detalle', 0]];
@@ -9,7 +10,8 @@ const CALIDADES = [
   ['Alta', 'Para casi todo', { lado: 960, tam: 3072 }],
   ['Máxima', 'Para imprimir. Tarda más', { lado: 1440, tam: 3072 }],
 ];
-const NADA = Object.freeze({ luz: null, version: 1, fLuz: 1, camara: null, fCam: 1, fecha: false, aj: AJUSTES0 });
+const NADA = Object.freeze({ luz: null, version: 1, fLuz: 1, camara: null, fCam: 1, fecha: false, pro: null, fPro: 1, cara: null, aj: AJUSTES0 });
+const CARAS = [['Original', null], ['Natural', [.8, .5, .5, .4]], ['Máximo', [1, .95, .9, .8]]], PARTES = ['Granitos', 'Arrugas', 'Tono y ojeras', 'Ojos y sonrisa'];
 
 // La clave de la familia viaja en el enlace (#c=…) y se recuerda en el móvil
 let clave = new URLSearchParams(location.hash.slice(1)).get('c') || '';
@@ -20,7 +22,9 @@ let base = null;            // foto a tamaño completo (canvas), con lo borrado 
 let original = null;        // la foto tal como llegó, para comparar
 let fechaFoto = null, silueta = null, buscando = null, p = NADA, firme = p, historia = [], pestana = 'luz';
 let turno = 0, ocupado = false, trazos = false, pincel = 1, urlFinal = null, archivoFinal = null, comparar = null;
+let rostro, buscandoCara = null; // undefined: sin mirar todavía; null: no hay ninguna cara
 let capas = new Map(), capaPuesta = null; // luces ya pedidas para esta foto
+let verDetalle = false; // en «Calidad»: la lista de cámaras o la de sacar más detalle
 const vista = { s: 1, x: 0, y: 0 };
 
 /* ---------- segundo plano ---------- */
@@ -60,15 +64,18 @@ async function abrir(archivo) {
   if (!archivo) return;
   const url = URL.createObjectURL(archivo), img = new Image();
   try { img.src = url; await img.decode(); if (!img.naturalWidth) throw 0; }
-  catch { avisar('No he podido abrir esa foto. Prueba con otra.'); return; }
+  catch { avisar(/hei[cf]/i.test(archivo.type + archivo.name) ? 'Este navegador no abre fotos HEIC. Envíatela por WhatsApp o haz una captura y elige esa.' : 'No he podido abrir esa foto. Prueba con otra.'); return; }
   finally { URL.revokeObjectURL(url); }
   const k = Math.min(1, motor.maximo / Math.max(img.naturalWidth, img.naturalHeight));
-  base = copia(img, Math.round(img.naturalWidth * k), Math.round(img.naturalHeight * k)); original = copia(base);
+  base = copia(img, Math.max(1, Math.round(img.naturalWidth * k)), Math.max(1, Math.round(img.naturalHeight * k)));
+  { const x = base.getContext('2d'); x.globalCompositeOperation = 'destination-over'; x.fillStyle = '#fff'; x.fillRect(0, 0, base.width, base.height); x.globalCompositeOperation = 'source-over'; } // los dibujos sin fondo, sobre blanco
+  original = copia(base);
   fechaFoto = new Date(archivo.lastModified || Date.now()); turno++;
-  silueta = null; historia = []; capas = new Map(); capaPuesta = null; p = firme = NADA; ponerComparar(null); centrar();
-  motor.foto(base); motor.masc(null); motor.luz(null); motor.deco(null);
+  silueta = null; rostro = undefined; buscandoCara = null; verDetalle = false; historia = []; capas = new Map(); capaPuesta = null; p = firme = NADA; ponerComparar(null); centrar();
+  motor.foto(base); motor.masc(null); motor.luz(null); motor.cara(null); motor.deco(null);
   $('inicio').hidden = $('listo').hidden = true; $('editor').hidden = false; ocupar(false);
   abrirPestana(clave ? 'luz' : 'camara'); ajustarMarco(); buscarPersona().catch(() => {});
+  const m = medida(); if (Math.max(base.width, base.height) < 900) avisar('Es una foto pequeña. En «Calidad», toca «Más detalle» para mejorarla.'); else if (m.ev > .75) avisar('Es una foto oscura. En «Calidad», prueba «Noche limpia».');
 }
 function buscarPersona() { // en silencio: solo hace falta para las luces
   const mio = turno;
@@ -81,6 +88,15 @@ function buscarPersona() { // en silencio: solo hace falta para las luces
   })();
 }
 
+function buscarCara() { // se mira una sola vez por foto, la primera vez que se abre «Cara»
+  const mio = turno, deBase = base;
+  return buscandoCara ??= (async () => {
+    const masc = await persona(), k = Math.min(1, 2000 / Math.max(base.width, base.height)), bitmap = await createImageBitmap(copia(base, Math.round(base.width * k), Math.round(base.height * k)));
+    const r = await pedir('cara', { bitmap, masc: masc?.hay ? { hay: true, W: masc.W, H: masc.H, masc: masc.masc.slice() } : null }, [bitmap]);
+    if (mio === turno && deBase === base) { rostro = r; motor.cara(r); }
+    return r;
+  })().catch(e => { buscandoCara = null; throw e; });
+}
 const persona = async () => silueta || await buscando?.catch(() => null) || buscarPersona();
 
 /* ---------- luces ---------- */
@@ -109,8 +125,8 @@ async function ponerLuz(id, version = 1) {
       const [img, masc] = await Promise.all([pedirLuz(base, id, 6 + version, clave), persona()]);
       const c = await aplicarLuz(base, img, masc, L, pedir);
       if (mio !== turno) return;
-      if (capas.size > 5) for (const k of capas.keys()) if (k !== p.luz + p.version) { capas.delete(k); break; }
-      capas.set(llave, { c, img });
+      if (capas.size > 4) for (const k of capas.keys()) if (k !== p.luz + p.version) { capas.delete(k); break; }
+      capas.set(llave, { c, img }); if (L.op?.cielo && !c.hayCielo) avisar('En esta foto no se ve cielo: he cambiado solo la luz.');
     } catch (e) { console.error(e); if (mio === turno) avisar(FALLOS[e.tipo] || 'No he podido poner esa luz. Prueba otra vez.'); ocupar(false); marcar(); return; }
     ocupar(false);
   }
@@ -120,7 +136,13 @@ function escena(q, sinMarco) { // de lo elegido a lo que entiende el motor
   const llave = q.luz && q.luz + q.version, capa = capas.get(llave), L = capa && LUCES.find(l => l.id === q.luz);
   if (capa && capaPuesta !== llave) { motor.luz(capa.c, capa.img); capaPuesta = llave; }
   const cam = CAMARAS.find(c => c.id === q.camara)?.p;
-  return { luz: L ? { ...parametros(L), fuerza: q.fLuz } : { fuerza: 0 }, camara: sinMarco && cam ? { ...cam, marco: null } : cam, fuerza: cam ? q.fCam : 0, ajustes: q.aj, sinDeco: !q.fecha || !cam };
+  const pro = ACABADOS.find(a => a.id === q.pro)?.p, m = (pro || cam) && medida(), z = m && L ? 1 - .8 * q.fLuz : 1;
+  return { cara: rostro && q.cara || null, pro, fPro: q.fPro * (L ? 1 - .35 * q.fLuz : 1), auto: m && { ev: m.ev * z, wb: m.wb.map(v => 1 + (v - 1) * z), ruido: m.ruido, quema: m.quema * z }, luz: L ? { ...parametros(L), fuerza: q.fLuz } : { fuerza: 0 }, camara: sinMarco && cam ? { ...cam, marco: null } : cam, fuerza: cam ? q.fCam : 0, ajustes: q.aj, sinDeco: !q.fecha || !cam };
+}
+const medidas = new WeakMap(); // cuánta luz y cuánto ruido tiene la foto
+function medida() {
+  if (!medidas.has(base)) { const c = copia(base, 96, Math.max(1, Math.round(96 * base.height / base.width))), n = Math.min(600, base.width, base.height); medidas.set(base, medir(c.getContext('2d').getImageData(0, 0, c.width, c.height).data, base.getContext('2d').getImageData((base.width - n) / 2 | 0, (base.height - n) / 2 | 0, n, n))); }
+  return medidas.get(base);
 }
 const marcoDe = q => (pestana !== 'borrar' && CAMARAS.find(c => c.id === q.camara)?.p.marco) || [0, 0, 0, 0];
 
@@ -153,12 +175,12 @@ function ajustarMarco() {
 new ResizeObserver(ajustarMarco).observe($('escena'));
 
 let tandaMini = 0;
-async function miniaturas() { // cada cámara, probada con la foto de la persona
-  const cs = [...document.querySelectorAll('.tira[data-c] canvas')], mia = ++tandaMini; if (!cs.length || !base) return;
+async function miniaturas() { // cada cámara y cada acabado, probados con la foto de la persona
+  const cs = [...document.querySelectorAll('.tira:is([data-c],[data-a]) canvas')], mia = ++tandaMini; if (!cs.length || !base) return;
   const w = 176, h = 220, k = Math.max(w / base.width, h / base.height), W = Math.round(base.width * k), H = Math.round(base.height * k);
   for (const c of cs) {
-    const id = c.parentNode.dataset.c;
-    motor.pintar(escena({ ...p, camara: id || null, fCam: 1, fecha: false }, true), W, H);
+    const { c: cam, a } = c.parentNode.dataset;
+    motor.pintar(escena(a != null ? { ...p, pro: a || null, fPro: 1, fecha: false } : { ...p, camara: cam || null, fCam: 1, fecha: false }, true), W, H);
     c.width = w; c.height = h; c.getContext('2d').drawImage($('lienzo'), (W - w) / 2, (H - h) * .3, w, h, 0, 0, w, h);
     dibujar(); await new Promise(r => setTimeout(r)); if (mia !== tandaMini) return;
   }
@@ -201,13 +223,20 @@ function cortina(e) { const r = $('previa').getBoundingClientRect(); ponerCompar
 /* ---------- panel ---------- */
 const crea = (t, props = {}, ...hijos) => { const { data, ...o } = props, e = Object.assign(document.createElement(t), o); Object.assign(e.dataset, data); e.append(...hijos); return e; };
 function abrirPestana(t) {
-  pestana = t;
+  pestana = t; $('mensaje').hidden = true;
   for (const b of $('pestanas').children) b.setAttribute('aria-selected', b.dataset.t === t);
   $('pintura').hidden = t !== 'borrar'; $('antes').hidden = t === 'borrar'; if (t === 'borrar') ponerComparar(null);
   montarPanel(); ajustarMarco();
+  if (t === 'cara' && rostro === undefined) mirarCara();
+}
+async function mirarCara() {
+  const mio = turno; estado('Buscando caras…');
+  try { await buscarCara(); } catch (e) { console.error(e); if (mio === turno) { rostro = undefined; avisar(navigator.onLine === false ? 'La primera vez hace falta internet.' : 'No he podido mirar la cara. Prueba otra vez.'); } }
+  if (!ocupado) estado(null); if (mio === turno && pestana === 'cara') { montarPanel(); if (rostro && !p.cara) cambiar({ ...p, cara: CARAS[1][1] }); }
 }
 const igual = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const llevar = b => b?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
+const grupos = (primera, G, lista, hacer) => crea('div', { className: 'tiras' }, crea('div', { className: 'grupo' }, crea('h3', { textContent: '\u00a0' }), crea('div', {}, hacer(primera))), ...G.map(([g, n]) => crea('div', { className: 'grupo' }, crea('h3', { textContent: n }), crea('div', {}, ...lista.filter(x => x.g === g).map(hacer)))));
 function mando(texto, leer, poner) { // deslizador de intensidad
   const r = crea('input', { type: 'range', min: 0, max: 1, step: .01 }); r.leer = leer; r.oninput = () => { p = poner(+r.value); relleno(r); pintar(); }; r.onchange = apuntar;
   return crea('label', { className: 'mando' }, crea('span', { textContent: texto }), r);
@@ -216,20 +245,34 @@ const PANELES = {
   luz() {
     if (!clave) return [crea('p', { className: 'nota', textContent: FALLOS.clave })];
     return [
-      crea('div', { className: 'tiras' }, ...[{ id: '', nombre: 'Original' }, ...LUCES].map(l => crea('button', { className: 'tira', data: { l: l.id }, onclick: e => { llevar(e.currentTarget); ponerLuz(l.id, p.luz === l.id ? p.version : 1); } },
-        l.id ? crea('img', { src: `luces/${l.id}.jpg`, alt: '', width: 176, height: 220 }) : mini(), l.nombre))),
+      grupos({ id: '', nombre: 'Original' }, MOMENTOS.filter(m => ACTIVAS.some(l => l.g === m[0])), ACTIVAS, l => crea('button', { className: 'tira', data: { l: l.id }, onclick: e => { llevar(e.currentTarget); ponerLuz(l.id, p.luz === l.id ? p.version : 1); } },
+        l.id ? crea('img', { src: `luces/${l.id}.jpg`, alt: '', width: 176, height: 220, loading: 'lazy' }) : mini(), l.nombre)),
       crea('div', { className: 'pie', data: { si: 'luz' } }, mando('Intensidad', () => p.fLuz, v => ({ ...p, fLuz: v })), crea('button', { className: 'suave', textContent: 'Otra versión', onclick: () => ponerLuz(p.luz, p.version % 4 + 1) })),
       crea('p', { className: 'pie nota', data: { no: 'luz' }, textContent: 'Toca una luz. Tarda unos segundos.' })];
   },
   camara() {
     return [
-      crea('div', { className: 'tiras' }, ...[{ id: '', nombre: 'Tu móvil' }, ...CAMARAS].map(c => crea('button', { className: 'tira', data: { c: c.id }, onclick: e => { llevar(e.currentTarget); cambiar({ ...p, camara: c.id || null, fCam: 1 }); } }, crea('canvas'), c.nombre))),
+      grupos({ id: '', nombre: 'Tu móvil' }, FAMILIAS, CAMARAS, c => crea('button', { className: 'tira', data: { c: c.id }, onclick: e => { llevar(e.currentTarget); cambiar({ ...p, camara: c.id || null, fCam: 1 }); } }, crea('canvas'), c.nombre)),
       crea('div', { className: 'pie', data: { si: 'camara' } }, mando('Intensidad', () => p.fCam, v => ({ ...p, fCam: v })), crea('button', { id: 'fecha', className: 'suave', textContent: 'Fecha', onclick: () => cambiar({ ...p, fecha: !p.fecha }) })),
       crea('p', { className: 'pie nota', data: { no: 'camara' }, textContent: 'Elige con qué cámara se hizo la foto.' })];
   },
+  cara() {
+    if (rostro === undefined) return [crea('p', { className: 'nota', textContent: 'Buscando caras…' })];
+    if (!rostro) return [crea('p', { className: 'nota', textContent: 'No veo ninguna cara de cerca en esta foto.' })];
+    return [crea('div', { className: 'ajustes' },
+      crea('div', { className: 'fila', role: 'group', ariaLabel: 'Cuánto retocar' }, ...CARAS.map(([n, v], i) => crea('button', { className: 'pincel', textContent: n, data: { cara: i }, onclick: () => cambiar({ ...p, cara: v }) }))),
+      ...PARTES.map((n, i) => { const r = crea('input', { type: 'range', min: 0, max: 1, step: .01 }); r.leer = () => p.cara?.[i] ?? 0;
+        r.oninput = () => { const v = [...p.cara ?? [0, 0, 0, 0]]; v[i] = +r.value; p = { ...p, cara: v }; relleno(r); pintar(); }; r.onchange = () => { apuntar(); marcar(); };
+        return crea('label', { className: 'ajuste' }, crea('span', { textContent: n }), r); }))];
+  },
   calidad() {
-    return [crea('div', { className: 'calidades' }, crea('p', { textContent: 'Más nitidez y detalle. Ideal para fotos borrosas, antiguas o recibidas por WhatsApp.' }),
+    if (verDetalle) return [crea('div', { className: 'calidades' }, crea('div', { className: 'titulo' }, crea('p', { textContent: 'Reconstruye el detalle de fotos borrosas, antiguas o de WhatsApp.' }), crea('button', { className: 'suave', textContent: 'Volver', onclick: () => { verDetalle = false; montarPanel(); } })),
       ...CALIDADES.map(([n, t, o]) => crea('button', { className: 'calidad', onclick: () => mejorar(o) }, crea('strong', { textContent: n }), crea('span', { textContent: t }))))];
+    const mas = () => crea('button', { className: 'suave', textContent: 'Más detalle', onclick: () => { verDetalle = true; montarPanel(); } });
+    return [
+      crea('div', { className: 'tiras' }, ...[{ id: '', nombre: 'Original' }, ...ACABADOS].map(a => crea('button', { className: 'tira', data: { a: a.id }, onclick: e => { llevar(e.currentTarget); cambiar({ ...p, pro: a.id || null, fPro: 1 }); } }, crea('canvas'), a.nombre))),
+      crea('div', { className: 'pie', data: { si: 'pro' } }, mando('Intensidad', () => p.fPro, v => ({ ...p, fPro: v })), mas()),
+      crea('div', { className: 'pie', data: { no: 'pro' } }, crea('p', { className: 'nota', textContent: 'Elige una cámara profesional.' }), mas())];
   },
   borrar() {
     return [crea('div', { className: 'borrador' },
@@ -247,13 +290,14 @@ const PANELES = {
   },
 };
 function mini() { const c = lienzo(176, 220), k = Math.max(176 / base.width, 220 / base.height), x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(base, (176 - base.width * k) / 2, (220 - base.height * k) * .3, base.width * k, base.height * k); return c; }
-function montarPanel() { $('panel').dataset.t = pestana; $('panel').replaceChildren(...PANELES[pestana]()); $('panel').scrollTop = 0; marcar(); if (pestana === 'camara') miniaturas(); document.querySelector('.tira[aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
+function montarPanel() { $('panel').dataset.t = pestana; $('panel').replaceChildren(...PANELES[pestana]()); $('panel').scrollTop = 0; marcar(); if (pestana === 'camara' || pestana === 'calidad') miniaturas(); document.querySelector('.tira[aria-pressed=true]')?.scrollIntoView({ inline: 'center', block: 'nearest' }); }
 function relleno(r) {
   const f = v => `calc(15px + (100% - 30px) * ${(v - r.min) / (r.max - r.min)})`, v = +r.value;
   r.style.setProperty('--a', f(Math.min(0, v))); r.style.setProperty('--b', f(Math.max(0, v)));
 }
 function marcar() {
-  document.querySelectorAll('.tira').forEach(b => b.setAttribute('aria-pressed', (b.dataset.l ?? b.dataset.c) === ((b.dataset.l != null ? p.luz : p.camara) || '')));
+  document.querySelectorAll('.tira').forEach(b => { const { l, c, a } = b.dataset; b.setAttribute('aria-pressed', (l ?? c ?? a) === ((l != null ? p.luz : c != null ? p.camara : p.pro) || '')); });
+  document.querySelectorAll('[data-cara]').forEach(b => b.setAttribute('aria-pressed', igual(CARAS[b.dataset.cara][1], p.cara?.some(v => v) ? p.cara : null)));
   document.querySelectorAll('#panel input[type=range]').forEach(r => { r.value = r.leer(); relleno(r); });
   document.querySelectorAll('.pie').forEach(e => e.hidden = e.dataset.si ? !p[e.dataset.si] : !!p[e.dataset.no]);
   $('fecha')?.setAttribute('aria-pressed', p.fecha);
@@ -290,7 +334,7 @@ async function mejorar(op) {
     const r = await nitidez.mejorar(base, { ...op, tam: Math.min(op.tam, motor.maximo), seguir: () => sigue, avisar: v => estado(frase, v, parar) });
     if (r && mio === turno) {
       historia.push({ base }); const b = historia.filter(h => h.base); if (b.length > 2) historia.splice(0, historia.indexOf(b[0]) + 1);
-      base = copia(r); motor.foto(base); ajustarMarco(); ponerComparar(.5); avisar('Lista. Mueve la raya para ver la diferencia y acerca la foto con dos dedos.');
+      base = copia(r); motor.foto(base); verDetalle = false; montarPanel(); ajustarMarco(); ponerComparar(.5); avisar('Lista. Mueve la raya para comparar.');
     }
   } catch (e) { console.error(e); nitidez?.soltar(); nitidez = null; avisar(navigator.onLine === false ? 'La primera vez hace falta internet.' : 'Este móvil no puede con esa calidad. Prueba con «Rápida».'); }
   ocupar(false); pintar();
@@ -368,7 +412,7 @@ async function quitar() {
   }
   if (trozos.length && mio === base) {
     historia.push({ trozos, p }); while (historia.filter(t => t.trozos).length > 6) historia.shift();
-    motor.foto(base); capas = new Map(); capaPuesta = null; // la luz se calculó con lo que se acaba de borrar
+    motor.foto(base); capas = new Map(); capaPuesta = null; rostro = undefined; buscandoCara = null; motor.cara(null); if (p.cara) p = firme = { ...p, cara: null }; // la luz se calculó con lo que se acaba de borrar
     if (p.luz) { p = firme = { ...p, luz: null }; avisar('Hecho. Vuelve a tocar la luz para ponerla en la foto nueva.'); }
     buscarPersona().catch(() => {});
   }
@@ -423,7 +467,7 @@ $('pestanas').onclick = e => { const b = e.target.closest('button'); if (b && !o
 $('lienzo').addEventListener('webglcontextlost', e => e.preventDefault());
 $('lienzo').addEventListener('webglcontextrestored', () => {
   motor = crearMotor($('lienzo')); if (!base) return;
-  motor.foto(base); motor.masc(silueta); capaPuesta = null; if (p.fecha) motor.deco(fecha()); pintar();
+  motor.foto(base); motor.masc(silueta); motor.cara(rostro ?? null); capaPuesta = null; if (p.fecha) motor.deco(fecha()); pintar();
 });
 
 if (motor) {

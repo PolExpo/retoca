@@ -1,13 +1,14 @@
 // Trabajo pesado en segundo plano, dentro del móvil: detectar a la persona, pasar la luz y borrar objetos.
 import * as ort from './lib/ort.wasm.min.mjs';
 import { pasarLuz } from './luz.js';
+import { caras, retocar } from './cara.js';
 
 ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
 ort.env.wasm.numThreads = 1;
 ort.env.logLevel = 'error';
 
 const CACHE = 'modelos-v1';
-const TAM = { persona: 12984781, borrar: 29546882 };
+const TAM = { persona: 12984781, borrar: 29546882, caras: 229738, puntos: 4920979 };
 
 async function bajar(nombre, avisar) {
   const url = new URL(`./modelos/${nombre}.onnx`, import.meta.url).href;
@@ -75,7 +76,7 @@ async function analizar(bitmap, corto = 576) {
 }
 
 async function borrar(rgba, masc, avisar) { // 512×512; masc 1 = quitar
-  await bajar('borrar', avisar); await sesion?.release(); sesion = null; // libera memoria
+  await bajar('borrar', avisar); await sesion?.release(); await sPuntos?.release(); sesion = sPuntos = null; // libera memoria
   const n = 512 * 512, img = new Uint8Array(3 * n), mk = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
     mk[i] = masc[i] ? 0 : 255; // este modelo usa 255 = conservar
@@ -85,6 +86,49 @@ async function borrar(rgba, masc, avisar) { // 512×512; masc 1 = quitar
   const out = new Uint8ClampedArray(n * 4);
   for (let i = 0; i < n; i++) { for (let k = 0; k < 3; k++) out[i * 4 + k] = datos[k * n + i]; out[i * 4 + 3] = 255; }
   return out;
+}
+
+/* ---------- caras ---------- */
+let sPuntos = null;
+async function puntosDe(bitmap, r) { // r: centro, lado y giro del recorte → 478 puntos en píxeles de la foto
+  const c = new OffscreenCanvas(256, 256), x = c.getContext('2d', { willReadFrequently: true }), k = 256 / r.l; x.imageSmoothingQuality = 'high';
+  x.translate(128, 128); x.rotate(-r.a); x.scale(k, k); x.translate(-r.x, -r.y); x.drawImage(bitmap, 0, 0);
+  const d = x.getImageData(0, 0, 256, 256).data, t = new Float32Array(256 * 256 * 3); for (let i = 0, j = 0; i < d.length; i += 4) { t[j++] = d[i] / 255; t[j++] = d[i + 1] / 255; t[j++] = d[i + 2] / 255; }
+  const o = await sPuntos.run({ [sPuntos.inputNames[0]]: new ort.Tensor('float32', t, [1, 256, 256, 3]) }), v = Object.values(o), q = v.find(z => z.data.length === 1434).data, cs = Math.cos(r.a) / k, sn = Math.sin(r.a) / k;
+  return Array.from({ length: 478 }, (_, i) => { const a = q[i * 3] - 128, b = q[i * 3 + 1] - 128; return [r.x + a * cs - b * sn, r.y + a * sn + b * cs]; });
+}
+async function cara(bitmap, masc) { // busca las caras y calcula lo que se puede retocar en cada una
+  const W0 = bitmap.width, H0 = bitmap.height, e = Math.min(1.6, 960 / Math.max(W0, H0)), W = mult(W0 * e, 32), H = mult(H0 * e, 32), c = new OffscreenCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bitmap, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, n = W * H, t = new Float32Array(3 * n); for (let i = 0; i < n; i++) { t[i] = d[i * 4 + 2]; t[n + i] = d[i * 4 + 1]; t[2 * n + i] = d[i * 4]; }
+  const sd = await ort.InferenceSession.create(await bajar('caras'), { executionProviders: ['wasm'] }), sal = await sd.run({ input: new ort.Tensor('float32', t, [1, 3, H, W]) }); await sd.release();
+  const kx = W0 / W, ky = H0 / H, lista = caras(sal, W, H).filter(f => f.w * kx > 42 || f.w * kx > W0 * .05); if (!lista.length) return null;
+  sPuntos ??= await ort.InferenceSession.create(await bajar('puntos'), { executionProviders: ['wasm'] });
+  const L = [];
+  for (const f of lista) {
+    let r = { x: f.x * kx, y: f.y * ky, l: Math.max(f.w * kx, f.h * ky) * 1.45, a: Math.atan2((f.oi[1] - f.od[1]) * ky, (f.oi[0] - f.od[0]) * kx) }, P;
+    for (let i = 0; i < 2; i++) { P = await puntosDe(bitmap, r); const a = Math.atan2(P[263][1] - P[33][1], P[263][0] - P[33][0]), xs = P.map(q => q[0]), ys = P.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); r = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, l: Math.max(x1 - x0, y1 - y0) * 1.5, a }; }
+    const fw = Math.max(Math.hypot(P[454][0] - P[234][0], P[454][1] - P[234][1]), Math.hypot(P[152][0] - P[10][0], P[152][1] - P[10][1]) * .74); L.push({ P, fw, r });
+  }
+  // Todas las caras comparten escala; la mayor se calcula con unos 480 puntos de ancho
+  const g = Math.min(1, 480 / Math.max(...L.map(f => f.fw))); let X0 = W0, Y0 = H0, X1 = 0, Y1 = 0;
+  for (const f of L) { const m = f.fw * .07, xs = f.P.map(q => q[0]), ys = f.P.map(q => q[1]), u = f.P[10], v = f.P[152], dx = (u[0] - v[0]) * .16, dy = (u[1] - v[1]) * .16; xs.push(u[0] + dx); ys.push(u[1] + dy); f.c = [Math.max(0, Math.floor((Math.min(...xs) - m) * g)), Math.max(0, Math.floor((Math.min(...ys) - m) * g)), Math.min(Math.floor(W0 * g), Math.ceil((Math.max(...xs) + m) * g)), Math.min(Math.floor(H0 * g), Math.ceil((Math.max(...ys) + m) * g))]; X0 = Math.min(X0, f.c[0]); Y0 = Math.min(Y0, f.c[1]); X1 = Math.max(X1, f.c[2]); Y1 = Math.max(Y1, f.c[3]); }
+  const w = X1 - X0, h = Y1 - Y0, fino = new Uint8Array(w * h * 4).fill(127.5), vivo = new Uint8Array(w * h * 4).fill(127.5), z = 3, tw = Math.ceil(w / z), th = Math.ceil(h / z), tono = new Float32Array(tw * th * 4); for (let i = 3; i < vivo.length; i += 4) vivo[i] = 0; let hechas = 0; const vistas = [];
+  for (const f of L) {
+    const [a, b, a1, b1] = f.c, cw = a1 - a, ch = b1 - b; if (cw < 24 || ch < 24) continue;
+    const k = new OffscreenCanvas(cw, ch), q = k.getContext('2d', { willReadFrequently: true }); q.imageSmoothingQuality = 'high'; q.drawImage(bitmap, a / g, b / g, cw / g, ch / g, 0, 0, cw, ch);
+    let per = null; if (masc?.hay) { per = new Float32Array(cw * ch); for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) per[y * cw + x] = masc.masc[Math.min(masc.H - 1, (y + b) / g / H0 * masc.H | 0) * masc.W + Math.min(masc.W - 1, (x + a) / g / W0 * masc.W | 0)] / 255; }
+    const R = retocar(q.getImageData(0, 0, cw, ch).data, cw, ch, f.P.map(q => [q[0] * g - a, q[1] * g - b]), f.fw * g, per); if (!R) continue; hechas++; vistas.push(+R.vista.toFixed(2));
+    for (let y = 0; y < ch; y++) for (let x = 0; x < cw; x++) { const i = (y * cw + x) * 4, j = ((y + b - Y0) * w + x + a - X0) * 4; for (let c = 0; c < 4; c++) { if (Math.abs(R.fino[i + c] - 127.5) > Math.abs(fino[j + c] - 127.5)) fino[j + c] = R.fino[i + c]; if (c === 3 ? R.vivo[i + c] > vivo[j + c] : Math.abs(R.vivo[i + c] - 127.5) > Math.abs(vivo[j + c] - 127.5)) vivo[j + c] = R.vivo[i + c]; } }
+    for (let y = 0; y < th; y++) for (let x = 0; x < tw; x++) { const u = x * z + (z >> 1) + X0 - a, v = y * z + (z >> 1) + Y0 - b; if (u < 0 || v < 0 || u >= cw || v >= ch) continue; const i = v * cw + u, j = (y * tw + x) * 4; for (let c = 0; c < 3; c++) if (Math.abs(R.tono[c][i]) > Math.abs(tono[j + c])) tono[j + c] = R.tono[c][i]; }
+  }
+  return hechas ? { fino, vivo, tono, w, h, tw, th, caja: [X0 / g / W0, Y0 / g / H0, w / g / W0, h / g / H0], n: hechas, vistas, puntos: L.map(f => f.P) } : null;
+}
+
+// Guarda los números en media precisión: ocupa la mitad y la gráfica los usa así igualmente
+function mitad(f) {
+  const o = new Uint16Array(f.length), u = new Uint32Array(f.buffer, f.byteOffset, f.length);
+  for (let i = 0; i < f.length; i++) { const x = u[i], s = x >>> 16 & 0x8000, e = (x >>> 23 & 255) - 112; o[i] = e <= 0 ? (e < -10 ? s : s | ((x & 0x7fffff | 0x800000) >> 1 - e) + 0x1000 >> 13) : e >= 31 ? s | 0x7bff : s | Math.min(0x7bff, (e << 10 | x >>> 13 & 1023) + (x >>> 12 & 1)); }
+  return o;
 }
 
 let cola = Promise.resolve();
@@ -102,8 +146,11 @@ self.onmessage = ({ data }) => {
       } else if (op === 'luz') {
         const { w, h } = data, n = w * h, a = await analizar(data.bitmap, 384), PA = new Float32Array(n); data.bitmap.close();
         for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) PA[y * w + x] = a.masc[(y * a.H / h | 0) * a.W + (x * a.W / w | 0)] / 255;
-        const r = pasarLuz(data.O, data.A, data.P, w, h, data.opciones, PA);
-        postMessage({ id, r }, [r.per.buffer, r.fon.buffer, r.rel.buffer, r.F.buffer, r.B.buffer]);
+        const r = pasarLuz(data.O, data.A, data.P, w, h, data.opciones, PA); for (const k in r) if (r[k] instanceof Float32Array) r[k] = mitad(r[k]);
+        postMessage({ id, r }, Object.values(r).filter(v => v?.buffer).map(v => v.buffer));
+      } else if (op === 'cara') {
+        const r = await cara(data.bitmap, data.masc); data.bitmap.close();
+        postMessage({ id, r }, r ? [r.fino.buffer, r.vivo.buffer, r.tono.buffer] : []);
       } else if (op === 'borrar') {
         const r = await borrar(data.rgba, data.masc, n => postMessage({ progresoBorrar: n / TAM.borrar }));
         postMessage({ id, r }, [r.buffer]);
