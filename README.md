@@ -5,6 +5,7 @@ Web para retocar fotos desde el móvil, pensada para que la use cualquiera: camb
 ## Cómo funciona
 
 - **Luz.** Se calcula dentro del móvil, sin servidor y sin límite de usos. Un modelo estima a qué distancia está cada punto de la foto; con eso se sabe hacia dónde mira cada superficie y cuánta luz le llegaría de una vela, un flash o el sol. La foto original solo se aclara, se oscurece y se tiñe: la persona nunca se redibuja.
+- **Flash.** Imita el de un móvil: una luz blanca y pequeña junto a la cámara que se suma a la que ya había. Se pierde con el cuadrado de la distancia (los metros salen del tamaño de la cara), llega de refilón al suelo y a las paredes de lado, brilla en la piel que mira de frente y deja encendidas las lámparas de la foto.
 - **Cielo.** El móvil busca el cielo punto a punto (entre cables, ramas y pelo) y solo ahí pone el nuevo; lo demás recibe la luz de ese cielo.
 - **Cara.** Detecta cada cara y separa la piel en capas: el poro no se toca; granitos, arrugas y tono se corrigen aparte. No cambia la forma ni borra los lunares marcados.
 - **Cámara, Cara, Calidad, Borrar y Ajustes.** Todo dentro del móvil; la foto no sale de él.

@@ -14,11 +14,11 @@ export const LUCES = [
   { id: 'contraluz', g: 'dia', nombre: 'Contraluz', q: { velo: [[1.02, .97, .9], [1.25, 1.05, .8]], per: [-.45, .15, -.12], cerca: [-.3, .35, -.35], lejos: [.15, .4, -.45], plano: .1 }, luz: { bordeI: [.55, .36, .2], bordeD: [.3, .2, .11] } },
   { id: 'nublado', g: 'dia', nombre: 'Nublado', q: { azul: true, cielo: [[138, 147, 158], [168, 175, 182], [196, 200, 203]], per: [-.25, -.1, .08], cerca: [-.35, -.1, .08], lejos: [-.3, -.12, .12], luz: [.3, -.05, .05], dir: [0, -.8, .6], plano: .3 } },
   { id: 'azul', g: 'noche', nombre: 'Hora azul', q: { tex: 'azul', per: [-1.5, -.45, .5], cerca: [-1.9, -.5, .6], lejos: [-1.9, -.35, .6], luz: [.4, .1, 0], dir: [-.3, -.7, .6], plano: .22 } },
-  { id: 'flash', g: 'noche', nombre: 'Noche con flash', q: { cielo: [[3, 4, 7], [5, 6, 10], [9, 9, 12]], cae: 2, expone: -1.3, per: [.35, -.03, -.03], cerca: [0, -.03, 0], lejos: [-6.5, 0, .15] }, luz: { curva: .75, brillo: .5, sombra: [.032, .012, .93] } },
+  { id: 'flash', g: 'noche', nombre: 'Noche con flash', q: { cielo: [[3, 4, 7], [5, 6, 10], [10, 10, 13]], limpia: .8, per: [0, 0, 0], cerca: [0, 0, 0], lejos: [0, 0, 0], flash: { casa: [-3.6, .4, -.75], fuera: [-5.4, .12, .05], piel: -1.55, expone: -1.4, tono: [-.02, .02], esquinas: 1.3, canto: .7, relleno: .7, refilon: .8 } }, luz: { curva: .3, brillo: 0, sombra: [.0065, .003, .85], brilloPiel: [.085, .085, .088], grano: 1 } },
   { id: 'farola', g: 'noche', nombre: 'Farola', q: { cielo: [[7, 8, 14], [10, 11, 18], [24, 20, 20]], cae: 1.1, expone: -1.4, per: [-1.4, .55, -.8], cerca: [-1.7, .6, -.8], lejos: [-5, .2, .1], luz: [2.2, .8, -1.3], dir: [-.55, -.8, .3], plano: .12, mezcla: .8 } },
   { id: 'neon', g: 'noche', nombre: 'Neón', q: { cielo: [[6, 7, 16], [9, 10, 24], [20, 14, 38]], cae: 1.3, expone: -1.5, per: [-1.5, .3, .9], cerca: [-2.3, .3, 1.2], lejos: [-5, .2, 1.2], luz: [1.5, 2.4, 1.2], dir: [-.95, -.1, .25], luz2: [1, -1.2, 1.9], dir2: [.95, -.1, .2], mezcla: .95 } },
   { id: 'guirnalda', g: 'noche', nombre: 'Bombillas', q: { cielo: [[8, 14, 34], [15, 24, 52], [38, 38, 60]], cae: .9, per: [-1.0, .7, -1.0], cerca: [-1.5, .7, -1.1], lejos: [-4, .3, -.1], luz: [1, .8, -1.2], dir: [-.4, -.8, .5], plano: .15 } },
-  { id: 'velas', g: 'noche', nombre: 'Velas', q: { cielo: [[4, 4, 7], [6, 6, 9], [10, 8, 8]], cae: 1.7, expone: -1.6, per: [-1, .85, -1.5], cerca: [-1.4, .9, -1.6], lejos: [-6, .4, -.4], luz: [2, .5, -.9], dir: [-.45, .7, .5], plano: .08 } },
+  { id: 'velas', g: 'noche', nombre: 'Velas', q: { cielo: [[4, 4, 7], [6, 6, 9], [10, 8, 8]], cae: 1.7, expone: -1.6, per: [-1, 1, -1.45], cerca: [-1.4, .95, -1.6], lejos: [-6, .5, -.6], luz: [2, .75, -1.05], dir: [-.45, .7, .5], plano: .08 } },
   { id: 'luna', g: 'noche', nombre: 'Luna llena', q: { cielo: [[14, 23, 46], [23, 36, 64], [40, 54, 82]], per: [-1.9, -.55, .7], cerca: [-2.2, -.55, .75], lejos: [-2.7, -.55, .85], luz: [1.3, .1, 0], dir: [-.5, -.75, .35], plano: .15 } },
   { id: 'disco', g: 'noche', nombre: 'Discoteca', q: { cielo: [[5, 4, 12], [8, 6, 18], [14, 8, 26]], cae: 1.5, expone: -1.5, per: [-1.5, .4, .9], cerca: [-2.4, .5, 1.2], lejos: [-5.5, .4, 1.2], luz: [1.6, 1.4, 2.4], dir: [-.9, -.35, .25], luz2: [1.5, 2, -1], dir2: [.95, -.2, .2], mezcla: .95 } },
 ];
@@ -41,7 +41,9 @@ export async function mirar(base, masc, pedir) {
   const e = 640 / Math.max(base.width, base.height), w = Math.round(base.width * e), h = Math.round(base.height * e), mc = lienzo(null, masc.W, masc.H), id = new ImageData(masc.W, masc.H);
   for (let i = 0; i < masc.masc.length; i++) { id.data[i * 4] = masc.masc[i]; id.data[i * 4 + 3] = 255; } mc.getContext('2d').putImageData(id, 0, 0);
   const pd = dato(lienzo(mc, w, h)), P = Float32Array.from({ length: w * h }, (_, i) => pd[i * 4] / 255), bitmap = await createImageBitmap(base);
-  return pedir('escena', { O: dato(lienzo(base, w, h)), P, w, h, bitmap }, [bitmap]);
+  const v = await pedir('escena', { O: dato(lienzo(base, w, h)), P, w, h, bitmap }, [bitmap]);
+  if (v.tapa) { const c = lienzo(null, w, h), d = new ImageData(w, h); for (let i = 0; i < w * h; i++) { d.data[i * 4] = v.tapa[i]; d.data[i * 4 + 3] = 255; } c.getContext('2d').putImageData(d, 0, 0); const g = dato(lienzo(c, masc.W, masc.H)); for (let i = 0; i < masc.masc.length; i++) masc.masc[i] = Math.max(masc.masc[i], g[i * 4]); } // un trozo de cara que la silueta se había dejado
+  return v;
 }
 
 const fotos = new Map(), abrir = n => fotos.get(n) ?? fotos.set(n, (async () => { const i = new Image(); i.src = new URL(`cielos/${n}.jpg`, import.meta.url); await i.decode(); return i; })().catch(e => { fotos.delete(n); throw e; })).get(n);
@@ -61,6 +63,6 @@ function pintarCielo(q, foto, prop, horizonte, gira) {
 // La luz elegida, lista para el motor: { capa, cielo }
 export async function prepararLuz(L, vista, prop, espejo, pedir) {
   const q = L.q, nuevo = vista.hayCielo && (q.tex || q.cielo) && !(q.gris && vista.azul) && !(q.azul && !vista.azul), [foto, r] = await Promise.all([nuevo && q.tex ? abrir(q.tex) : null, pedir('luz', { q, espejo })]);
-  return { capa: { ...vista, per: r.per, fon: r.fon, loc: [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
+  return { capa: { ...vista, per: r.per, fon: r.fon, sombraA: r.sombraA, espejo: r.espejo, loc: [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
 }
-export const parametros = (L, vista) => { const l = { ...NORMAL, ...L.luz }; if (l.sombra) l.sombra = [l.sombra[0], l.sombra[1], l.sombra[2] * (vista?.pared ?? 1)]; return l; };
+export const parametros = (L, vista) => { const l = { ...NORMAL, ...L.luz }; if (l.sombra && vista) { l.ambiente = vista.sombraA; if (vista.espejo) l.sombra = [-l.sombra[0], l.sombra[1], l.sombra[2]]; } return l; };

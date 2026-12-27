@@ -101,7 +101,7 @@ const persona = async () => silueta || await buscando?.catch(() => null) || busc
 
 /* ---------- luces ---------- */
 function mirarFoto() { // una sola vez por foto
-  return mirada ??= persona().then(masc => mirar(base, masc, pedir)).catch(e => { mirada = null; throw e; });
+  return mirada ??= persona().then(async masc => { const v = await mirar(base, masc, pedir); if (v.tapa && silueta === masc) motor.masc(masc); return v; }).catch(e => { mirada = null; throw e; });
 }
 let enLuz = false, luego = null; // si tocas otra luz mientras se calcula, gana la última
 async function calcularLuz(id, version) { // deja lista esa luz para la foto de ahora

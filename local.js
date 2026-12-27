@@ -15,11 +15,48 @@ function sinFinos(Z, w, h, r) {
   return cada(cada(Z, menor), mayor);
 }
 
-export function escena(O, P, prof, w, h) {
+// Hacia dónde mira cada zona de la cara (frente, nariz, pómulos), con los 478 puntos en relieve: en cada sitio, el plano que mejor pasa por los puntos vecinos
+function relieve(cs, w, h) {
+  if (!cs.length) return null; const n = w * h, x = new Float32Array(n), y = new Float32Array(n), peso = new Float32Array(n);
+  for (const { P, fw } of cs) {
+    const giro = Math.abs(Math.atan2(P[454][2] - P[234][2], Math.hypot(P[454][0] - P[234][0], P[454][1] - P[234][1]))), frente = 1 - sube(.4, .7, giro); if (!frente) continue; // de perfil los puntos se amontonan y no sirven
+    const s = Math.max(1.4, fw * .11), al = Math.ceil(s * 2.4), [u, v] = [P[10], P[152]], cx = (u[0] + v[0]) / 2, cy = (u[1] + v[1]) / 2, alto = Math.hypot(u[0] - v[0], u[1] - v[1]) / 2 * 1.12, ex = (v[0] - u[0]) / alto / 2 * 1.12, ey = (v[1] - u[1]) / alto / 2 * 1.12, ancho = Math.max(...P.slice(0, 468).map(p => Math.abs((p[0] - cx) * ey - (p[1] - cy) * ex)));
+    const x0 = Math.max(0, Math.floor(cx - fw * 1.1)), x1 = Math.min(w - 1, Math.ceil(cx + fw * 1.1)), y0 = Math.max(0, Math.floor(cy - fw * 1.1)), y1 = Math.min(h - 1, Math.ceil(cy + fw * 1.1)), a = x1 - x0 + 1, b = y1 - y0 + 1; if (a < 4 || b < 4) continue;
+    const S = new Float64Array(a * b * 9);
+    for (const [px, py, pz] of P.slice(0, 468)) for (let j = Math.max(y0, Math.ceil(py - al)); j <= Math.min(y1, py + al); j++) for (let i = Math.max(x0, Math.ceil(px - al)); i <= Math.min(x1, px + al); i++) {
+      const dx = px - i, dy = py - j, g = Math.exp(-(dx * dx + dy * dy) / (2 * s * s)), k = ((j - y0) * a + i - x0) * 9; S[k] += g; S[k + 1] += g * dx; S[k + 2] += g * dy; S[k + 3] += g * dx * dx; S[k + 4] += g * dx * dy; S[k + 5] += g * dy * dy; S[k + 6] += g * pz; S[k + 7] += g * dx * pz; S[k + 8] += g * dy * pz; }
+    for (let j = 0; j < b; j++) for (let i = 0; i < a; i++) {
+      const k = (j * a + i) * 9, W = S[k]; if (W < .05) continue; const X = i + x0, Y = j + y0, q = frente * (1 - sube(.72, 1.06, Math.hypot(((X - cx) * ex + (Y - cy) * ey) / alto, ((X - cx) * ey - (Y - cy) * ex) / ancho))); if (q <= 0) continue;
+      const mx = S[k + 1] / W, my = S[k + 2] / W, mz = S[k + 6] / W, xx = S[k + 3] / W - mx * mx + s * s * .04, xy = S[k + 4] / W - mx * my, yy = S[k + 5] / W - my * my + s * s * .04, xz = S[k + 7] / W - mx * mz, yz = S[k + 8] / W - my * mz, D = xx * yy - xy * xy, gx = (xz * yy - yz * xy) / D, gy = (yz * xx - xz * xy) / D, l = Math.hypot(gx, gy, 1), t = Y * w + X;
+      if (q > peso[t]) { x[t] = gx / l; y[t] = gy / l; peso[t] = q; }
+    }
+  }
+  return { x, y, peso };
+}
+
+
+// Trozos de persona que la silueta se dejó: la cara (se sabe dónde está) y los huecos de dentro del cuerpo que están a su misma distancia
+const OVALO = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+function remendar(P, Z, cs, w, h, o, Lo) {
+  const n = w * h, mas = new Float32Array(n); let toca = false;
+  for (const { P: Q } of cs) { const V = OVALO.map(k => Q[k]), cx = V.reduce((a, q) => a + q[0], 0) / V.length, cy = V.reduce((a, q) => a + q[1], 0) / V.length, G = V.map(([x, y]) => [cx + (x - cx) * .97, cy + (y - cy) * .97]);
+    let den = 0, tot = 0; const pix = [], toda = []; for (let y = Math.max(0, Math.ceil(Math.min(...G.map(q => q[1])))); y < h && y <= Math.max(...G.map(q => q[1])); y++) { const c = []; G.forEach(([x1, y1], i) => { const [x2, y2] = G[(i + 1) % G.length]; if (y1 > y !== y2 > y) c.push(x1 + (y - y1) / (y2 - y1) * (x2 - x1)); }); c.sort((a, b) => a - b); for (let k = 0; k + 1 < c.length; k += 2) for (let x = Math.max(0, Math.ceil(c[k])); x < w && x <= c[k + 1]; x++) { const i = y * w + x; tot++; toda.push(i); if (P[i] > .5) den++; else if (P[i] < .9) pix.push(i); } }
+    if (den > tot * .5 && den < tot * .985) { toca = true; for (const i of pix) mas[i] = 1;
+      const de = (i, a, b) => Math.log2((o[a][i] + .004) / (o[b][i] + .004)), med = f => toda.filter((_, k) => k % 5 === 0).map(f).sort((a, b) => a - b)[toda.length / 10 | 0], rg = med(i => de(i, 0, 1)), bg = med(i => de(i, 2, 1)), l = med(i => Lo[i]), T = Q[10], B = Q[152], al = Math.hypot(T[0] - B[0], T[1] - B[1]);
+      for (let k = 0; k < toda.length; k++) { const i = toda[k], x = i % w; for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w]) if (j >= 0 && !mas[j] && P[j] < .5 && Math.hypot(j % w - T[0], (j / w | 0) - T[1]) < al * .45 && Math.abs(de(j, 0, 1) - rg) < .5 && Math.abs(de(j, 2, 1) - bg) < .7 && Lo[j] > l - 1.3) { mas[j] = 1; toda.push(j); } } // y la frente, siguiendo el color de la piel
+    } }
+  const visto = new Uint8Array(n); for (let s = 0; s < n; s++) if (P[s] < .5 && !visto[s]) {
+    const zona = [s], orilla = []; visto[s] = 1; let fuera = false; for (let k = 0; k < zona.length; k++) { const i = zona[k], x = i % w; if (!x || x === w - 1 || i < w || i >= n - w) fuera = true; for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < n && !visto[j]) { if (P[j] < .5) { visto[j] = 1; zona.push(j); } else orilla.push(j); } }
+    if (fuera || zona.length < 12 || zona.length > n * .012) continue; const med = (l, q) => l.map(i => Z[i]).sort((a, b) => a - b)[l.length * q | 0]; if (med(zona, .15) > med(orilla, .5) - .05) { toca = true; for (const i of zona) mas[i] = 1; } }
+  if (!toca) return null; const sua = caja(caja(mas, w, h, 1), w, h, 1), sal = new Uint8Array(n); for (let i = 0; i < n; i++) { const v = Math.max(mas[i], Math.min(1, sua[i] * 1.6)); sal[i] = v * 255; if (v > P[i]) P[i] = v; } return sal;
+}
+
+export function escena(O, P, prof, w, h, cs = []) {
   const n = w * h, o = [0, 1, 2].map(c => Float32Array.from({ length: n }, (_, i) => LIN[O[i * 4 + c]])), Lo = Float32Array.from({ length: n }, (_, i) => Math.log2(E + Y(o[0][i], o[1][i], o[2][i]))), Z = new Float32Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const u = Math.min(prof.W - 1.001, Math.max(0, (x + .5) * prof.W / w - .5)), v = Math.min(prof.H - 1.001, Math.max(0, (y + .5) * prof.H / h - .5)), a = u | 0, b = v | 0, s = u - a, t = v - b, j = b * prof.W + a, z = prof.z;
     Z[y * w + x] = (z[j] * (1 - s) + z[j + 1] * s) * (1 - t) + (z[j + prof.W] * (1 - s) + z[j + prof.W + 1] * s) * t; }
+  const tapa = remendar(P, Z, cs, w, h, o, Lo);
   const zona = zonaCielo(o, Lo, P, w, h, Z), extender = prolongador(w, h), ancha = caja(P, w, h, 5), junto = zona && caja(zona.Rc, w, h, 1);
   const Pp = Float32Array.from(P, v => v > .95 ? 1 : 0), Pf = Float32Array.from(ancha, (v, i) => v < .015 && !(junto && junto[i] > .12) ? 1 : 0), dentro = caja(P, w, h, 3).map(v => v > .97 ? 1 : 0);
   const zp = []; for (let i = 0; i < n; i += 5) if (dentro[i]) zp.push(Z[i]); const hay = zp.length > n * .001, Zp = mediana(zp, .7);
@@ -36,6 +73,30 @@ export function escena(O, P, prof, w, h) {
   const lisas = [8, 11, 14].map(r => sinFinos(Z, w, h, r)), fondo = caja(caja(Float32Array.from(Z, (_, i) => (lisas[0][i] + lisas[1][i] + lisas[2][i]) / 3), w, h, 3), w, h, 3);
   const lejosP = caja(P, w, h, 10), Pz = Float32Array.from(Pf, (v, i) => v && lejosP[i] < .004 ? 1 : 0); // junto a la persona el modelo mezcla su distancia con la del fondo
   const R = [7, 18, 50, 140], per = { x: extender(nx, dentro, 7, R), y: extender(ny, dentro, 7, R), l: extender(Lo, Pp, 2, [2, 8, 30]) }, fon = { x: extender(nx, Pf, 7, R), y: extender(ny, Pf, 7, R), z: extender(fondo, Pz, 1, [1, 6, 24, 90]), l: extender(Lo, Pf, 2, [2, 8, 30]) };
+  per.z = extender(Z, dentro, 4, [4, 12, 40, 140]);
+  let foco = null; for (const f of cs) if (!foco || f.fw > foco.fw) foco = f;
+  const Zs = foco ? mediana(foco.P.slice(0, 468).map(([x, y]) => Z[Math.min(h - 1, Math.max(0, y | 0)) * w + Math.min(w - 1, Math.max(0, x | 0))]), Zp) : Zp; // la distancia de la cara principal
+  // A cuántos metros está la persona: una cara mide unos 15 cm de ancho. Y dentro de casa, lo más lejano es una pared unos pasos más allá, no el infinito
+  const metros = foco ? Math.max(.35, Math.min(6, .15 * .72 * Math.max(w, h) / foco.fw)) : 2, parte = Math.max(.13, Math.min(.42, metros / (metros + 3.5))), pared = zona ? .02 : Zs * parte / (1 - parte) + .02;
+  // Con qué inclinación llega a cada superficie una luz puesta en la cámara: de frente a una pared, de refilón al suelo o a una pared de lado
+  { const F = .72 * Math.max(w, h), b = pared, S = caja(caja(fon.z, w, h, 5), w, h, 5), co = new Float32Array(n);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x, x0 = Math.max(0, x - 3), x1 = Math.min(w - 1, x + 3), y0 = Math.max(0, y - 3), y1 = Math.min(h - 1, y + 3), A = (S[y * w + x1] - S[y * w + x0]) / (x1 - x0) * F, B = (S[y1 * w + x] - S[y0 * w + x]) / (y1 - y0) * F, X = (x - w / 2) / F, Y = (y - h / 2) / F, z = S[i] + b; co[i] = Math.log2(Math.max(.16, z / Math.hypot(A, B, z - A * X - B * Y) / Math.hypot(X, Y, 1))); }
+    fon.refilon = caja(caja(co, w, h, 9), w, h, 9); }
+  const cara = relieve(cs, w, h); if (cara) for (let i = 0; i < n; i++) if (cara.peso[i]) { per.x[i] = mezcla(per.x[i], cara.x[i], cara.peso[i]); per.y[i] = mezcla(per.y[i], cara.y[i], cara.peso[i]); }
+  // Cuánto de la luz de antes venía de un lado: se podrá quitar para que mande la nueva. Se compara cada fila consigo misma: así el pelo o el pantalón no cuentan
+  let vv = 0, vl = 0; for (let y = 0; y < h; y += 2) { let a = 0, b = 0, c = 0; for (let i = y * w; i < y * w + w; i++) if (dentro[i]) { a += per.x[i]; b += per.l[i]; c++; } if (c < 6) continue; a /= c; b /= c; for (let i = y * w; i < y * w + w; i++) if (dentro[i]) { vv += (per.x[i] - a) ** 2; vl += (per.x[i] - a) * (per.l[i] - b); } }
+  const deLado = Math.max(-1.6, Math.min(1.6, vl / (vv + n * .0004)));
+  // La piel: color y claridad en la cara; con eso, qué partes de la persona son piel y cuáles están en sombra
+  const piel = new Float32Array(n), falta = new Float32Array(n); let tez = null, palido = null;
+  if (foco) {
+    const a = [], b = [], c = [], X = foco.P.slice(0, 468).map(q => q[0]), Y = foco.P.slice(0, 468).map(q => q[1]), x0 = Math.min(...X), x1 = Math.max(...X), y0 = Math.min(...Y), y1 = Math.max(...Y), u0 = (x0 + x1) / 2, v0 = (y0 + y1) / 2, ua = (x1 - x0) * .36, va = (y1 - y0) * .36;
+    for (let y = Math.max(0, y0 | 0); y < Math.min(h, y1); y++) for (let x = Math.max(0, x0 | 0); x < Math.min(w, x1); x++) { const i = y * w + x; if (P[i] < .9 || ((x - u0) / ua) ** 2 + ((y - v0) / va) ** 2 > 1) continue; a.push(Math.log2((o[0][i] + .004) / (o[1][i] + .004))); b.push(Math.log2((o[2][i] + .004) / (o[1][i] + .004))); c.push(per.l[i]); }
+    if (a.length > 12) { tez = { rg: mediana(a, .8), bg: mediana(b, -.6), l: mediana(c, -2, .72) }; const pr = new Float32Array(n), pb = new Float32Array(n);
+      for (let i = 0; i < n; i++) if (P[i] > .4) { const u = Math.log2((o[0][i] + .004) / (o[1][i] + .004)) - tez.rg, v = Math.log2((o[2][i] + .004) / (o[1][i] + .004)) - tez.bg; piel[i] = Math.exp(-(u * u + v * v * .6) / .16) * sube(-3.6, -2.2, Lo[i] - tez.l); const q = (cara?.peso[i] ?? 0) * sube(-.4, .5, Lo[i] - tez.l) * sube(-2.2, -1, Lo[i]); pr[i] = q * Math.max(0, Math.min(.7, -u)); pb[i] = q * Math.max(0, Math.min(.9, v)); }
+      palido = [caja(caja(pr, w, h, 1), w, h, 1), caja(caja(pb, w, h, 1), w, h, 1)]; // piel tan iluminada que perdió su color: al oscurecerla hay que devolvérselo
+      const lisa = caja(caja(piel, w, h, 2), w, h, 2); for (let i = 0; i < n; i++) { piel[i] = lisa[i]; falta[i] = lisa[i] * Math.max(0, Math.min(2, tez.l - per.l[i])); } } }
+  for (const { P: Q } of cs) for (const [d, c] of [[33, 133], [263, 362]]) { // los ojos no son piel: sin brillo encima, para no aclarar el iris
+    const u = (Q[d][0] + Q[c][0]) / 2, v = (Q[d][1] + Q[c][1]) / 2, a = Math.hypot(Q[d][0] - Q[c][0], Q[d][1] - Q[c][1]) * .72 + 1, b = a * .62; for (let y = Math.max(0, v - b * 1.4 | 0); y <= Math.min(h - 1, v + b * 1.4); y++) for (let x = Math.max(0, u - a * 1.4 | 0); x <= Math.min(w - 1, u + a * 1.4); x++) piel[y * w + x] *= sube(.85, 1.3, Math.hypot((x - u) / a, (y - v) / b)); }
   if (junto) for (let i = 0; i < n; i++) fon.z[i] = mezcla(fon.z[i], Z[i], junto[i]); // un cable o una rama contra el cielo están a su distancia, no a la de la casa de al lado
   const cal = []; for (let i = 0; i < n; i += 9) if (!(junto && junto[i] > .1)) cal.push(Math.log2((o[0][i] + .01) / (o[2][i] + .01))); const calor = mediana(cal, .3); // cuánto tira ya la foto a naranja
   // Brillo de la piel: volúmenes que ya tiene la cara (frente, nariz, pómulos); nunca se inventan
@@ -50,25 +111,51 @@ export function escena(O, P, prof, w, h) {
     const az = []; for (let i = 0; i < n; i += 5) if (Rc[i]) az.push(zona.ce.ro[i]); fijas.azul = mediana(az, 0) > .4; // un cielo nublado también tira algo a azul
     let y1 = 8; for (let i = n - 1; i >= 0; i--) if (Rc[i] && Z[i] < .06) { y1 = Math.max(8, i / w | 0); break; } fijas.hayCielo = 1; fijas.horizonte = y1 / h;
   }
-  return { w, h, Zp, per, fon, br, claro, calor, lado: fijas.lado, fijas };
+  // Lámparas y luces encendidas: de noche siguen encendidas. Solo dentro de casa o en fotos oscuras; a pleno día serían paredes blancas
+  const grupo = Lo.filter((_, i) => i % 7 === 0), tenue = mediana(Array.from(grupo), -3), propia = new Float32Array(n); if (!zona || tenue < -4) { const l1 = caja(Lo, w, h, 45), l2 = caja(Lo, w, h, 6), grande = caja(Float32Array.from(Lo, (v, i) => v > -1 && P[i] < .1 ? 1 : 0), w, h, 22); for (let i = 0; i < n; i++) { const t = Math.max(o[0][i], o[1][i], o[2][i]); propia[i] = (1 - Math.min(1, P[i] * 4)) * Math.max(sube(.8, .97, t) * sube(1.6, 2.6, Lo[i] - l1[i]), sube(.35, .8, t) * sube(1.5, 2.6, Lo[i] - l2[i])) * sube(-1.6, -2.6, tenue) * (1 - sube(.28, .5, grande[i])) * (1 - sube(.1, .4, Math.log2((o[2][i] + .01) / (o[0][i] + .01)))); } } // lo grande o azulado es una ventana: de noche se apaga
+  if (tapa) fijas.tapa = tapa;
+  fijas.ojos = cs.flatMap(({ P }) => [[468, 159, 145, 33, 133], [473, 386, 374, 263, 362]].map(([c, a, b, d, e]) => ({ x: P[c][0] / w, y: P[c][1] / h, r: Math.hypot(P[c + 1][0] - P[c][0], P[c + 1][1] - P[c][1]) / w, abierto: Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1]) / (Math.hypot(P[d][0] - P[e][0], P[d][1] - P[e][1]) + 1e-3) }))).filter(q => q.abierto > .2).slice(0, 8);
+  return { w, h, Zp, Zs, dentroCasa: !zona, per, fon, br, claro, calor, cara, piel, falta, tez, palido, pared, deLado, propia, lado: fijas.lado, fijas };
 }
 
 // q: la receta (luces.js). espejo: la luz entra por el otro lado
 export function iluminar(e, q, espejo = false) {
   const frena = Math.max(.35, 1 - .55 * Math.max(0, e.calor - .55)), tinte = (rg, bg) => tono(rg > bg ? rg * frena : rg, rg > bg ? bg * frena : bg); // si la foto ya es cálida, menos naranja
   const { w, h, Zp } = e, n = w * h, per = new Float32Array(n * 4), fon = new Float32Array(n * 4), lado = e.lado * (espejo ? -1 : 1), kp = tinte(q.per[1], q.per[2]), kc = tinte(q.cerca[1], q.cerca[2]), kl = tinte(q.lejos[1], q.lejos[2]);
-  const abre = t => Math.max(0, Math.min(1, (t + .35) / 1.35)), focos = [[q.luz, q.dir], [q.luz2, q.dir2]].filter(f => f[0]).map(([l, [x, y, z]]) => { const d = Math.hypot(x, y, z), centro = abre(z / d); return { f: l[0], k: tinte(l[1], l[2]), x: x * lado / d, y: y / d, z: z / d, centro, corte: centro * .55 }; }), parte = q.mezcla ?? .7;
-  const punto = (sal, i, x, y, g, k, cuanto, techo) => { // suma los focos a la luz general
+  const b = e.dentroCasa ? .5 * e.Zs + .02 : .02; // dentro de casa, lo más lejano es una pared a dos o tres pasos, no el infinito
+  const limpia = e.deLado * (q.limpia ?? (espejo ? .75 : .25)), junta = (x, y) => Math.log2(2 ** x + 2 ** y), frena2 = (d, techo) => d > techo ? Math.min(d, techo + .4 * (1 - Math.exp(-(d - techo) / .4))) : d; // los blancos conservan el tejido
+  if (q.flash) return flash(e, q, { per, fon, b: e.pared, limpia, junta, frena2, espejo });
+  const abre = t => Math.max(0, Math.min(1, (t + .35) / 1.35)), suaveC = t => (t + Math.sqrt(t * t + .006)) / 2, focos = [[q.luz, q.dir], [q.luz2, q.dir2]].filter(f => f[0]).map(([l, [x, y, z]]) => { const d = Math.hypot(x, y, z), centro = abre(z / d); return { f: l[0], k: tinte(l[1], l[2]), x: x * lado / d, y: y / d, z: z / d, centro, corte: centro * .55 }; }), parte = q.mezcla ?? .7;
+  const punto = (sal, i, x, y, g, k, cuanto, techo, piel = 0, palido) => { // suma los focos a la luz general
     const z = Math.sqrt(Math.max(0, 1 - x * x - y * y)); let d = g; const c = [k[0], k[1], k[2]];
-    for (const F of focos) { const a = abre(x * F.x + y * F.y + z * F.z), s = parte * cuanto * Math.max(0, a - F.corte) / (1 - F.corte); d += F.f * (a - F.centro) * cuanto; for (let j = 0; j < 3; j++) c[j] = mezcla(c[j], F.k[j], s); }
-    if (d > techo) d = Math.min(d, techo + .4 * (1 - Math.exp(-(d - techo) / .4))); // los blancos conservan el tejido
-    for (let j = 0; j < 3; j++) sal[i * 4 + j] = d + c[j];
+    for (const F of focos) { const a = abre(x * F.x + y * F.y + z * F.z), s = parte * cuanto * Math.min(1, suaveC(a - F.corte) / (1 - F.corte)); d += F.f * (a - F.centro) * cuanto; for (let j = 0; j < 3; j++) c[j] = mezcla(c[j], F.k[j], s); if (piel) { const t = piel * Math.max(0, F.centro - a) * F.f; c[0] += .16 * t; c[2] -= .05 * t; } } // la luz se cuela bajo la piel: la sombra tira a rojo, no a gris
+    d = frena2(d, techo); if (palido) { const t = Math.min(1, Math.max(0, -d / 1.2)) * .8; c[0] += t * palido[0][i]; c[2] -= t * palido[1][i]; } for (let j = 0; j < 3; j++) sal[i * 4 + j] = d + c[j];
   };
-  const ex = q.expone == null ? 0 : Math.max(-1.3, Math.min(.7, q.expone - e.claro)); // la cámara ajusta sola: ni caras quemadas ni a oscuras
+  const mide = e.tez ? mezcla(e.claro, e.tez.l + .3, .5) : e.claro, ex = q.expone == null ? 0 : Math.max(-1.3, Math.min(1, q.expone - mide)); // la cámara ajusta sola: ni caras quemadas ni a oscuras
   for (let i = 0, k = [0, 0, 0]; i < n; i++) {
-    punto(per, i, e.per.x[i], e.per.y[i], q.per[0] + ex, kp, 1, -.65 - e.per.l[i]); per[i * 4 + 3] = e.br[i];
-    const z = e.fon.z[i], t = sube(0, Zp * .9, z), g = q.cae ? Math.max(q.lejos[0], Math.min(q.cerca[0], q.cerca[0] + q.cae * Math.log2((z + .02) / (Zp + .02)))) : mezcla(q.lejos[0], q.cerca[0], t); // cae: la luz está junto a la persona y se pierde con la distancia
+    punto(per, i, e.per.x[i], e.per.y[i], q.per[0] + ex - limpia * e.per.x[i], kp, 1, -.65 - e.per.l[i], e.piel[i], e.palido); per[i * 4 + 3] = e.br[i];
+    const z = e.fon.z[i], t = sube(0, Zp * .9, z), g = q.cae ? junta(Math.min(q.cerca[0], q.cerca[0] + q.cae * Math.log2((z + b) / (Zp + b))), q.lejos[0]) : mezcla(q.lejos[0], q.cerca[0], t); // cae: la luz está junto a la persona y se pierde con la distancia
     for (let j = 0; j < 3; j++) k[j] = mezcla(kl[j], kc[j], t); punto(fon, i, e.fon.x[i], e.fon.y[i], g + ex, k, (q.lejosF ?? .6) * (.4 + .6 * t), -.35 - e.fon.l[i]);
+    if (q.cae || q.noche) { const p = e.propia[i]; if (p) for (let j = 0; j < 3; j++) fon[i * 4 + j] = mezcla(fon[i * 4 + j], -.5, p); }
   }
   return { per, fon, gira: lado * (q.sol ?? 1) < 0, plano: q.plano ?? 0 };
+}
+
+// El flash de un móvil: una luz blanca y pequeña pegada a la cámara, que se SUMA a la que ya había.
+// Se pierde con el cuadrado de la distancia, rellena las sombras, brilla en la piel que mira de frente y llega menos a las esquinas.
+function flash(e, q, { per, fon, b, limpia, junta, frena2, espejo }) {
+  const { w, h, Zs } = e, n = w * h, F = q.flash, casa = e.dentroCasa, amb = casa ? F.casa : F.fuera, ka = tono(amb[1] * (casa ? Math.max(.2, 1 - .6 * Math.max(0, e.calor - .4)) : 1), amb[2] * (casa ? Math.max(.2, 1 - .6 * Math.max(0, e.calor - .4)) : 1));
+  const fl = e.tez ? Math.max(-.5, Math.min(1.1, F.piel - e.tez.l, mezcla(F.piel - e.tez.l, F.expone + .15 - e.claro, .6))) * .85 : Math.max(-.7, Math.min(.7, F.expone - e.claro)); // la cámara mide la cara, sin quemar la ropa clara
+  const tira = e.tez ? Math.max(0, Math.min(.7, e.tez.rg - e.tez.bg - 1.75)) : Math.max(0, Math.min(.7, e.calor - .8)), kf = tono(-.45 * tira + F.tono[0], .55 * tira + F.tono[1]); // la cámara toma el flash como blanco: fuera el tono naranja de la bombilla
+  const suma = (sal, i, f, a, techo, l) => { const t = junta(f, a), p = 2 ** (f - t), d = frena2(t, techo - l) - t; for (let j = 0; j < 3; j++) sal[i * 4 + j] = Math.log2(p * 2 ** kf[j] + (1 - p) * 2 ** ka[j]) + t + d; };
+  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
+    const u = (x / w - .5) * 2, v = (y / h - .5) * 2, r2 = (u * u * w * w + v * v * h * h) / (w * w + h * h), esq = -F.esquinas * r2;
+    { const X = e.per.x[i], Y = e.per.y[i], nz = Math.sqrt(Math.max(.02, 1 - X * X - Y * Y)), d = Math.max(-2.2, Math.min(.35, 2 * Math.log2((e.per.z[i] + b + .05) / (Zs + b + .05)))), c = e.cara?.peso[i] ?? 0;
+      suma(per, i, fl + d + esq * .6 + F.canto * Math.log2(.3 + .7 * nz) + F.relleno * e.falta[i] - limpia * X, amb[0] + fl * .3, -.75, e.per.l[i]); if (e.palido) { per[i * 4] += .45 * e.palido[0][i]; per[i * 4 + 2] -= .45 * e.palido[1][i]; }
+      const t2 = 1 / (nz * nz) - 1; per[i * 4 + 3] = c ? c * Math.min(1, e.piel[i] * 1.3) * (.62 * Math.exp(-t2 / .055) + .38 * Math.exp(-t2 / .22)) * 2 ** Math.min(.3, d) : 0; }
+    { const z = e.fon.z[i], d = Math.min(.5, 2 * Math.log2((z + b) / (Zs + b)));
+      suma(fon, i, fl + Math.min(.15, d + F.refilon * e.fon.refilon[i]) + esq, amb[0] + fl * .3, -.7, e.fon.l[i]); const p = e.propia[i]; if (p) for (let j = 0; j < 3; j++) fon[i * 4 + j] = mezcla(fon[i * 4 + j], -.4, p);
+      fon[i * 4 + 3] = Math.max(0, Math.min(1, 1 - (z + b) / (Zs + b))); } // lo separado que está de la persona: cuánto se desplaza la sombra
+  }
+  return { per, fon, gira: false, plano: 0, sombraA: 2 ** (amb[0] - fl * .7), espejo };
 }

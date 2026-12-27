@@ -77,6 +77,7 @@ async function analizar(bitmap, corto = 576) {
     for (let y = 1; y < H - r - 1; y++) for (let x = 1; x < W - 1; x++) {
       const i = y * W + x; if (masc[i] > 200 || !blanco(i)) continue;
       let ab = 1, iz = 1, de = 1; while (ab <= r && masc[i + ab * W] <= 200) ab++; if (ab > r) continue;
+      let cl = 0; for (let v = ab + 2; v < ab + 8; v++) { const j = Math.min(n - 1, i + v * W); cl += (f[j] + f[j + n] + f[j + 2 * n]) / 18; } if (cl < 0) continue; // pelo oscuro y nítido: ese claro es cielo de verdad entre los rizos
       while (iz <= R && x - iz >= 0 && masc[i - iz] <= 200) iz++; while (de <= R && x + de < W && masc[i + de] <= 200) de++;
       if (iz <= R && de <= R && iz + de <= R * 1.4 && x - iz >= 0 && x + de < W && ![2, 4, 7].some(v => encima(x - R, x + R, y - v * r))) lleno.push(i);
     }
@@ -113,13 +114,13 @@ async function puntosDe(bitmap, r) { // r: centro, lado y giro del recorte → 4
   x.translate(128, 128); x.rotate(-r.a); x.scale(k, k); x.translate(-r.x, -r.y); x.drawImage(bitmap, 0, 0);
   const d = x.getImageData(0, 0, 256, 256).data, t = new Float32Array(256 * 256 * 3); for (let i = 0, j = 0; i < d.length; i += 4) { t[j++] = d[i] / 255; t[j++] = d[i + 1] / 255; t[j++] = d[i + 2] / 255; }
   const o = await sPuntos.run({ [sPuntos.inputNames[0]]: new ort.Tensor('float32', t, [1, 256, 256, 3]) }), v = Object.values(o), q = v.find(z => z.data.length === 1434).data, cs = Math.cos(r.a) / k, sn = Math.sin(r.a) / k;
-  return Array.from({ length: 478 }, (_, i) => { const a = q[i * 3] - 128, b = q[i * 3 + 1] - 128; return [r.x + a * cs - b * sn, r.y + a * sn + b * cs]; });
+  return Array.from({ length: 478 }, (_, i) => { const a = q[i * 3] - 128, b = q[i * 3 + 1] - 128; return [r.x + a * cs - b * sn, r.y + a * sn + b * cs, q[i * 3 + 2] / k]; });
 }
-async function cara(bitmap, masc) { // busca las caras y calcula lo que se puede retocar en cada una
+async function carasDe(bitmap) { // dónde está cada cara y sus 478 puntos, con relieve (la tercera medida: negativa, hacia la cámara)
   const W0 = bitmap.width, H0 = bitmap.height, e = Math.min(1.6, 960 / Math.max(W0, H0)), W = mult(W0 * e, 32), H = mult(H0 * e, 32), c = new OffscreenCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bitmap, 0, 0, W, H);
   const d = x.getImageData(0, 0, W, H).data, n = W * H, t = new Float32Array(3 * n); for (let i = 0; i < n; i++) { t[i] = d[i * 4 + 2]; t[n + i] = d[i * 4 + 1]; t[2 * n + i] = d[i * 4]; }
   const sd = await ort.InferenceSession.create(await bajar('caras'), { executionProviders: ['wasm'] }), sal = await sd.run({ input: new ort.Tensor('float32', t, [1, 3, H, W]) }); await sd.release();
-  const kx = W0 / W, ky = H0 / H, lista = caras(sal, W, H).filter(f => f.w * kx > 42 || f.w * kx > W0 * .05); if (!lista.length) return null;
+  const kx = W0 / W, ky = H0 / H, lista = caras(sal, W, H).filter(f => f.w * kx > 42 || f.w * kx > W0 * .05); if (!lista.length) return [];
   sPuntos ??= await ort.InferenceSession.create(await bajar('puntos'), { executionProviders: ['wasm'] });
   const L = [];
   for (const f of lista) {
@@ -127,6 +128,10 @@ async function cara(bitmap, masc) { // busca las caras y calcula lo que se puede
     for (let i = 0; i < 2; i++) { P = await puntosDe(bitmap, r); const a = Math.atan2(P[263][1] - P[33][1], P[263][0] - P[33][0]), xs = P.map(q => q[0]), ys = P.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys); r = { x: (x0 + x1) / 2, y: (y0 + y1) / 2, l: Math.max(x1 - x0, y1 - y0) * 1.5, a }; }
     const fw = Math.max(Math.hypot(P[454][0] - P[234][0], P[454][1] - P[234][1]), Math.hypot(P[152][0] - P[10][0], P[152][1] - P[10][1]) * .74); L.push({ P, fw, r });
   }
+  return L;
+}
+async function cara(bitmap, masc) { // busca las caras y calcula lo que se puede retocar en cada una
+  const W0 = bitmap.width, H0 = bitmap.height, L = await carasDe(bitmap); if (!L.length) return null;
   // Todas las caras comparten escala; la mayor se calcula con unos 480 puntos de ancho
   const g = Math.min(1, 480 / Math.max(...L.map(f => f.fw))); let X0 = W0, Y0 = H0, X1 = 0, Y1 = 0;
   for (const f of L) { const m = f.fw * .07, xs = f.P.map(q => q[0]), ys = f.P.map(q => q[1]), u = f.P[10], v = f.P[152], dx = (u[0] - v[0]) * .16, dy = (u[1] - v[1]) * .16; xs.push(u[0] + dx); ys.push(u[1] + dy); f.c = [Math.max(0, Math.floor((Math.min(...xs) - m) * g)), Math.max(0, Math.floor((Math.min(...ys) - m) * g)), Math.min(Math.floor(W0 * g), Math.ceil((Math.max(...xs) + m) * g)), Math.min(Math.floor(H0 * g), Math.ceil((Math.max(...ys) + m) * g))]; X0 = Math.min(X0, f.c[0]); Y0 = Math.min(Y0, f.c[1]); X1 = Math.max(X1, f.c[2]); Y1 = Math.max(Y1, f.c[3]); }
@@ -162,8 +167,9 @@ self.onmessage = ({ data }) => {
         data.bitmap.close();
         postMessage({ id, r }, [r.masc.buffer]);
       } else if (op === 'escena') { // distancia y cielo: una vez por foto
-        esc = null; const prof = await profundidad(data.bitmap, n => postMessage({ progresoLuz: n / TAM.profundidad })); data.bitmap.close();
-        const { fijas, ...e } = escena(data.O, data.P, prof, data.w, data.h); esc = e; for (const k in fijas) if (fijas[k] instanceof Float32Array) fijas[k] = mitad(fijas[k]);
+        esc = null; const prof = await profundidad(data.bitmap, n => postMessage({ progresoLuz: n / TAM.profundidad })), k = data.w / data.bitmap.width;
+        const cs = (await carasDe(data.bitmap).catch(e => { console.error(e); return []; })).map(f => ({ P: f.P.map(q => q.map(v => v * k)), fw: f.fw * k })); data.bitmap.close(); // sin caras, las luces salen igual
+        const { fijas, ...e } = escena(data.O, data.P, prof, data.w, data.h, cs); esc = e; for (const k in fijas) if (fijas[k] instanceof Float32Array) fijas[k] = mitad(fijas[k]);
         postMessage({ id, r: fijas }, Object.values(fijas).filter(v => v?.buffer).map(v => v.buffer));
       } else if (op === 'luz') { // la luz elegida, sobre esa misma escena
         const r = iluminar(esc, data.q, data.espejo); r.per = mitad(r.per); r.fon = mitad(r.fon);

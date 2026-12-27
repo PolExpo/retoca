@@ -16,7 +16,7 @@ float luma(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;
 // v.y=0 es la primera fila de la foto en todas las texturas intermedias; solo la última pasada voltea.
 const LUZ = CAB + `
-uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uRel,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara;
+uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara,uOjos[8]; uniform vec3 uBri; uniform float uAmb,uGrano; uniform sampler2D uRuidoT;
 const float E=.0035;
 vec4 bic(sampler2D t,vec2 p){ // ampliación suave
   vec2 s=vec2(textureSize(t,0)),q=p*s-.5,f=fract(q); q-=f;
@@ -41,11 +41,12 @@ void main(){
     float s=0.; for(int i=0;i<16;i++){ float a=float(i)*.7854,z=i<8?.003:.006; s+=texture(uMasc,v+vec2(cos(a),sin(a)*uAsp)*z).r; }
     fg*=mix(1.,min(1.,1.2*(luma(F)+.002)/(luma(fg)+.002)),corte*uFuerza*smoothstep(.0,.35,1.-s/16.)); }
   vec3 bg0=bg; fg=max((fg+E)*exp2(d*uFuerza)-E,0.); bg=max((bg+E)*exp2(D.rgb*uFuerza)-E,0.);
-  vec4 R=texture(uRel,v); bg=mix(bg,mix(texture(uIA,v).rgb,R.rgb,R.a)*exp2(uGan),clamp(D.a,0.,1.)*uFuerza);
-  if(uSombra.z>0.){ // sombra del flash: la propia silueta, desplazada, un poco más blanda cuanto más lejos
-    float s=0.; for(int i=0;i<16;i++){ float a=float(i)*2.39996,z=sqrt((float(i)+.5)/16.)*.0045; s+=texture(uMasc,v-uSombra.xy*vec2(1.,uAsp)+vec2(cos(a),sin(a)*uAsp)*z).r; }
-    float a=0.; for(int i=0;i<12;i++){ float g=float(i)*.5236; a+=texture(uMasc,v+vec2(cos(g),sin(g)*uAsp)*.012).r; } // contacto
-    bg*=1.-uSombra.z*uFuerza*max(smoothstep(.12,.88,s/16.),.35*smoothstep(.0,.8,a/12.)); }
+  if(uSombra.z>0.){ // sombra del flash: la propia silueta, más desplazada y más blanda cuanto más separado está lo de detrás; solo tapa la luz del flash
+    float g=clamp(D.a,0.,1.),k=mix(.35,1.,g),f=(1.-g)*(1.-g),z0=.0012+.6*length(uSombra.xy)*k,s=0.; vec2 q=v-uSombra.xy*k*vec2(1.,uAsp); for(int i=0;i<16;i++){ float a=float(i)*2.39996,z=sqrt((float(i)+.5)/16.)*z0; s+=texture(uMasc,q+vec2(cos(a),sin(a)*uAsp)*z).r; }
+    bg*=1.-uSombra.z*uFuerza*smoothstep(0.,1.,s/16.)*smoothstep(.02,.1,g)*(1.-smoothstep(.3,.7,g))*f/(f+uAmb); }
+  if(uBri.r>0.&&P.a>.002){ // brillo de la piel: luz blanca encima, rota por el poro
+    float po=log2((luma(c)+E)/(luma(textureLod(uFoto,v,log2(max(1.,float(textureSize(uFoto,0).x)/900.))).rgb)+E)); fg+=uBri*uFuerza*P.a*clamp(1.+2.2*po,.25,1.9); }
+  if(uBri.r>0.) for(int i=0;i<8;i++) if(uOjos[i].z>0.){ vec2 q=(v-uOjos[i].xy)*vec2(1.,1./uAsp)/uOjos[i].z; float z=length(q-vec2(.10,-.10)); fg=mix(fg,vec3(.93),uFuerza*uOjos[i].w*smoothstep(.15,.075,z)); } // el reflejo del flash en el ojo
   if(uBordeI.r+uBordeD.r+uBordeI.b+uBordeD.b>0.){ // luz desde detrás: enciende el contorno del pelo y los hombros, por cada lado con su color
     float bi=0.,bd=0.; for(int i=0;i<18;i++){ float a=-.2+float(i%6)*.36,z=i<6?.004:i<12?.012:.027; vec2 d=vec2(cos(a),-sin(a)*uAsp)*z; bi+=texture(uMasc,v+vec2(-d.x,d.y)).r; bd+=texture(uMasc,v+d).r; }
     float dentro=smoothstep(.1,.75,M); bi=dentro*pow(clamp(1.-bi/18.,0.,1.),1.8); bd=dentro*pow(clamp(1.-bd/18.,0.,1.),1.8);
@@ -65,6 +66,8 @@ void main(){
     if(uCielo>1.){ vec3 k=mix(uVelo,uVeloH,smoothstep(.1,1.,v.y/uHor)); k=mix(vec3(1),k,uFuerza); n=mix(resto*exp2(g*uFuerza)+a*S*k,c*k,smoothstep(.9,1.,FO.a)); } // el mismo cielo, con otra luz
     z=mix(z,max(n,0.),SO.a); }
   vec3 zw=z*mix(vec3(1),uWb,uFuerza); zw*=(luma(z)+1e-4)/(luma(zw)+1e-4);
+  if(uGrano>0.){ // con poca luz todo sensor tiene algo de ruido: un negro perfecto canta
+    vec2 q=v*vec2(1.,1./uAsp)*min(1.,uAsp)*3.1; vec3 a=texture(uRuidoT,q).rgb-.498,b=texture(uRuidoT,q*.23+.37).rgb-.498; vec3 r=vec3(a.r*.8+a.g*.2)+(a-a.g)*.2+(b-b.g)*.2; zw=max(zw+uGrano*uFuerza*6.*r*sqrt(1.1e-4*max(zw,0.)+3e-7),0.); }
   o=vec4(mix(c,zw,smoothstep(0.,.12,uFuerza)),1);
 }`;
 const REDU = CAB + `uniform sampler2D uT; uniform float uUmbral;
@@ -228,14 +231,14 @@ export function crearMotor(canvas) {
   };
   const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
   nueva('ruido', gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruidoTex()); gl.generateMipmap(gl.TEXTURE_2D);
-  const CAPAS = ['per', 'fon', 'rel', 'F', 'B', 'loc', 'so', 'fo', 'sn']; let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], velo = [1, 1, 1], veloH = velo, hor = 1, prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
+  const CAPAS = ['per', 'fon', 'F', 'B', 'loc', 'so', 'fo', 'sn']; const ojos = new Float32Array(32); let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], velo = [1, 1, 1], veloH = velo, hor = 1, prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
   const m = {
     maximo: Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 3072),
     foto(c) { nueva('foto', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); prop = c.width / c.height; },
     masc(a) { nueva('masc'); if (a) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.W, a.H, 0, gl.RED, gl.UNSIGNED_BYTE, a.masc); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1)); },
     luz(l, img) { // cuánta luz cambia en cada punto (luces.js) + el cielo nuevo, si lo hay
       hayLuz = !!l; hayCielo = l?.hayCielo ? img ? 1 : 2 : 0; if (!l) { for (const n of CAPAS) uno(n, [0, 0, 0, 0]); return; }
-      for (const n of CAPAS) if (l[n]?.length > 4) datos(n, l.w, l.h, l[n]); else uno(n, l[n] ?? [0, 0, 0, 0]); ml = l.ml; gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
+      for (const n of CAPAS) if (l[n]?.length > 4) datos(n, l.w, l.h, l[n]); else uno(n, l[n] ?? [0, 0, 0, 0]); ml = l.ml; ojos.fill(0); (l.ojos ?? []).forEach((q, i) => ojos.set([q.x, q.y, q.r, q.w ?? 1], i * 4)); gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
       velo = l.velo ?? [1, 1, 1]; veloH = l.veloH ?? velo; hor = l.horizonte ?? 1; if (!img) return uno('ia', [0, 0, 0, 1]);
       nueva('ia', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
     },
@@ -245,7 +248,7 @@ export function crearMotor(canvas) {
     pintar(e, w, h) {
       const c = { ...CAMARA0, ...e.camara }, mk = e.camara?.marco && e.fuerza > 0 ? e.camara.marco : [0, 0, 0, 0], W = Math.round(w / (1 - mk[0] - mk[2])), H = Math.round(h / (1 - mk[1] - mk[3]));
       gl.disable(gl.BLEND);
-      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uRel: 'rel', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
+      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uAmb: e.luz?.ambiente ?? 0, uBri: e.luz?.brilloPiel ?? [0, 0, 0], 'uOjos[0]': ojos, uGrano: e.luz?.grano ?? 0, uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uRuidoT: 'ruido', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.esc); gl.generateMipmap(gl.TEXTURE_2D);
       const s = 448 / Math.max(w, h), a = Math.max(8, Math.round(w * s)), b = Math.max(8, Math.round(h * s));
       destino('red', a, b); usar(pRedu, { uUmbral: 0 }, { uT: 'esc' }); tri();
