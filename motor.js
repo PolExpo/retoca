@@ -16,7 +16,7 @@ float luma(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;
 // v.y=0 es la primera fila de la foto en todas las texturas intermedias; solo la última pasada voltea.
 const LUZ = CAB + `
-uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uRel,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara;
+uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uRel,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara;
 const float E=.0035;
 vec4 bic(sampler2D t,vec2 p){ // ampliación suave
   vec2 s=vec2(textureSize(t,0)),q=p*s-.5,f=fract(q); q-=f;
@@ -37,6 +37,9 @@ void main(){
   float t=log2(luma(fg)+E)-uMl;
   vec3 d=P.rgb+uBrillo*P.a+uCurva*(t>0.?.12*min(t,1.5):.32*max(t,-3.));
   vec4 lo=texture(uLoc,v); D.rgb+=clamp(lo.x*(log2(luma(bg)+E)-lo.y),-1.8,1.); d+=clamp(lo.z*(log2(luma(fg)+E)-lo.w),-.8,.8);
+  float corte=clamp((P.g-D.g-1.)*.5,0.,1.); if(corte>0.){ // el fondo queda a oscuras: fuera la línea clara que dejaba en el contorno la luz de antes
+    float s=0.; for(int i=0;i<16;i++){ float a=float(i)*.7854,z=i<8?.003:.006; s+=texture(uMasc,v+vec2(cos(a),sin(a)*uAsp)*z).r; }
+    fg*=mix(1.,min(1.,1.2*(luma(F)+.002)/(luma(fg)+.002)),corte*uFuerza*smoothstep(.0,.35,1.-s/16.)); }
   vec3 bg0=bg; fg=max((fg+E)*exp2(d*uFuerza)-E,0.); bg=max((bg+E)*exp2(D.rgb*uFuerza)-E,0.);
   vec4 R=texture(uRel,v); bg=mix(bg,mix(texture(uIA,v).rgb,R.rgb,R.a)*exp2(uGan),clamp(D.a,0.,1.)*uFuerza);
   if(uSombra.z>0.){ // sombra del flash: la propia silueta, desplazada, un poco más blanda cuanto más lejos
@@ -50,12 +53,16 @@ void main(){
   vec3 z=mix(bg,fg,m); vec4 SO=texture(uSo,v);
   if(uCielo>0.&&SO.a>.002){ // cuánto cielo se ve en este punto, entre ramas, cables y pelo; lo demás se queda como estaba
     vec4 FO=texture(uFo,v),SN=texture(uSn,v); vec3 S=SO.rgb,ds=S-FO.rgb,cf=c-FO.rgb; float q=dot(ds,ds)+1e-5,a=clamp(dot(cf,ds)/q,0.,1.),er=length(cf-a*ds)/sqrt(q),cl=smoothstep(.0,.12,length(sqrt(S)-sqrt(FO.rgb)));
-    a*=1.-smoothstep(.3,.75,er); a=mix(smoothstep(.35,.65,FO.a),a,cl); a=max(a,smoothstep(.9,1.,FO.a)); a*=1.-smoothstep(.985,1.,M)*(1.-FO.a);
+    a*=1.-smoothstep(.3,.75,er); a=mix(smoothstep(.35,.65,FO.a),a,cl); a=max(a,smoothstep(.9,1.,FO.a)); float ropa=1.-smoothstep(.9,.99,M)*(1.-FO.a); a*=ropa;
     vec3 cielo=mix(bic(uIA,v).rgb,SN.rgb,SN.a)*exp2(uGan),fino=(c-textureLod(uFoto,v,1.2).rgb)/max(S,.02); fino*=S*(1.-smoothstep(.012,.03,length(fino))); // solo el grano: los bordes de las nubes de antes no
     float per=smoothstep(.02,.5,M); vec3 g=mix(D.rgb,d,per),resto=max(c-a*S,0.);
     float k=1.1*FO.b/max(max(FO.r,FO.g),.004)+.04,t=(resto.b-k*max(resto.r,resto.g))/max(S.b-k*max(S.r,S.g),.02); // el azul que se cuela en el pelo también es cielo
-    t=clamp(t,0.,1.-a)*step(.03,S.b-k*max(S.r,S.g))*cl; a+=t; resto=max(resto-t*S,0.);
+    t=clamp(t,0.,1.-a)*step(.03,S.b-k*max(S.r,S.g))*cl*ropa; a+=t; resto=max(resto-t*S,0.);
+    float osc=uCielo>1.?0.:clamp(.4*log2((luma(S)+E)/(luma(cielo)+E))-.6,0.,1.)*uFuerza*smoothstep(.0,.08,1.-M+a); if(osc>0.){ // de noche: lo claro del borde era cielo que se colaba entre el pelo, y lo oscuro es pelo
+      float lf=luma(FO.rgb)+.002,lc=luma(c),aa=max(a,smoothstep(.0,1.,(lc-lf*1.3)/max(luma(S)*.8-lf*1.3,.02))*smoothstep(1.2,2.4,log2((luma(S)+.002)/lf))); osc*=smoothstep(.8,2.,log2((luma(S)+.002)/lf)); // una calva o una camisa clara no son cielo
+      vec3 pelo=mix(FO.rgb+.002,c,.35)*min(1.,lf/(lc+.002)*1.1)*min(1.,lc/lf); a=mix(a,aa,osc); resto=mix(resto,pelo*(1.-aa),osc); }
     vec3 n=resto*exp2(g*uFuerza)*(1.-smoothstep(.9,1.,FO.a))+a*mix(S,cielo,uFuerza)+smoothstep(.95,1.,FO.a)*fino*clamp(luma(cielo)/max(luma(S),.02),0.,.8)*.8;
+    if(uCielo>1.){ vec3 k=mix(uVelo,uVeloH,smoothstep(.1,1.,v.y/uHor)); k=mix(vec3(1),k,uFuerza); n=mix(resto*exp2(g*uFuerza)+a*S*k,c*k,smoothstep(.9,1.,FO.a)); } // el mismo cielo, con otra luz
     z=mix(z,max(n,0.),SO.a); }
   vec3 zw=z*mix(vec3(1),uWb,uFuerza); zw*=(luma(z)+1e-4)/(luma(zw)+1e-4);
   o=vec4(mix(c,zw,smoothstep(0.,.12,uFuerza)),1);
@@ -221,14 +228,15 @@ export function crearMotor(canvas) {
   };
   const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
   nueva('ruido', gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruidoTex()); gl.generateMipmap(gl.TEXTURE_2D);
-  const CAPAS = ['per', 'fon', 'rel', 'F', 'B', 'loc', 'so', 'fo', 'sn']; let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
+  const CAPAS = ['per', 'fon', 'rel', 'F', 'B', 'loc', 'so', 'fo', 'sn']; let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], velo = [1, 1, 1], veloH = velo, hor = 1, prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
   const m = {
     maximo: Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 3072),
     foto(c) { nueva('foto', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); prop = c.width / c.height; },
     masc(a) { nueva('masc'); if (a) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.W, a.H, 0, gl.RED, gl.UNSIGNED_BYTE, a.masc); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1)); },
-    luz(l, img) { // resultado de pasarLuz + foto de la IA
-      hayLuz = !!l; hayCielo = l?.hayCielo ? 1 : 0; if (!l) { for (const n of CAPAS) uno(n, [0, 0, 0, 0]); return; }
-      for (const n of CAPAS) datos(n, l.w, l.h, l[n]); ml = l.ml; gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
+    luz(l, img) { // cuánta luz cambia en cada punto (luces.js) + el cielo nuevo, si lo hay
+      hayLuz = !!l; hayCielo = l?.hayCielo ? img ? 1 : 2 : 0; if (!l) { for (const n of CAPAS) uno(n, [0, 0, 0, 0]); return; }
+      for (const n of CAPAS) if (l[n]?.length > 4) datos(n, l.w, l.h, l[n]); else uno(n, l[n] ?? [0, 0, 0, 0]); ml = l.ml; gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
+      velo = l.velo ?? [1, 1, 1]; veloH = l.veloH ?? velo; hor = l.horizonte ?? 1; if (!img) return uno('ia', [0, 0, 0, 1]);
       nueva('ia', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
     },
     cara(r) { cj = r?.caja ?? [0, 0, 0, 0]; if (!r) return; for (const n of ['fino', 'vivo']) { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, r[n]); } datos('tono', r.tw, r.th, r.tono); },
@@ -237,7 +245,7 @@ export function crearMotor(canvas) {
     pintar(e, w, h) {
       const c = { ...CAMARA0, ...e.camara }, mk = e.camara?.marco && e.fuerza > 0 ? e.camara.marco : [0, 0, 0, 0], W = Math.round(w / (1 - mk[0] - mk[2])), H = Math.round(h / (1 - mk[1] - mk[3]));
       gl.disable(gl.BLEND);
-      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uWb: wb, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uRel: 'rel', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
+      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uRel: 'rel', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.esc); gl.generateMipmap(gl.TEXTURE_2D);
       const s = 448 / Math.max(w, h), a = Math.max(8, Math.round(w * s)), b = Math.max(8, Math.round(h * s));
       destino('red', a, b); usar(pRedu, { uUmbral: 0 }, { uT: 'esc' }); tri();

@@ -1,6 +1,6 @@
 // Trabajo pesado en segundo plano, dentro del móvil: detectar a la persona, pasar la luz y borrar objetos.
 import * as ort from './lib/ort.wasm.min.mjs';
-import { pasarLuz } from './luz.js';
+import { escena, iluminar } from './local.js';
 import { caras, retocar } from './cara.js';
 
 ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
@@ -8,7 +8,7 @@ ort.env.wasm.numThreads = 1;
 ort.env.logLevel = 'error';
 
 const CACHE = 'modelos-v1';
-const TAM = { persona: 12984781, borrar: 29546882, caras: 229738, puntos: 4920979 };
+const TAM = { persona: 12984781, borrar: 29546882, caras: 229738, puntos: 4920979, profundidad: 27258801 };
 
 async function bajar(nombre, avisar) {
   const url = new URL(`./modelos/${nombre}.onnx`, import.meta.url).href;
@@ -60,7 +60,7 @@ let sesion = null; // se queda cargada: la segunda vez va mucho más rápido
 async function analizar(bitmap, corto = 576) {
   const { width: bw, height: bh } = bitmap, e = Math.min(corto / Math.min(bw, bh), corto * 1.8 / Math.max(bw, bh)), W = mult(bw * e, 32), H = mult(bh * e, 32);
   sesion ??= await ort.InferenceSession.create(await bajar('persona'), { executionProviders: ['wasm'] });
-  const datos = (await sesion.run({ [sesion.inputNames[0]]: tensor(bitmap, W, H, [.5, .5, .5], [.5, .5, .5]).t }))[sesion.outputNames[0]].data, masc = new Uint8Array(W * H);
+  const { t } = tensor(bitmap, W, H, [.5, .5, .5], [.5, .5, .5]), datos = (await sesion.run({ [sesion.inputNames[0]]: t }))[sesion.outputNames[0]].data, masc = new Uint8Array(W * H);
   for (let i = 0; i < masc.length; i++) masc[i] = Math.min(1, Math.max(0, datos[i])) * 255;
   // Una persona es una zona grande y segura; las manchitas dudosas (una piedra, una planta) se descartan
   const visto = new Uint8Array(W * H); let hay = false;
@@ -72,7 +72,25 @@ async function analizar(bitmap, corto = 576) {
     }
     if (area > masc.length * .008 && segura > area * .86) hay = true; else for (const j of zona) masc[j] = 0;
   }
+  if (hay) { // a contraluz el pelo se quema en blanco y se confunde con el cielo: se rellenan las muescas de arriba de la cabeza
+    const n = W * H, f = t.data, blanco = i => Math.min(f[i], f[i + n], f[i + 2 * n]) > .6, r = Math.round(Math.max(W, H) * .014), R = Math.round(Math.max(W, H) * .03), lleno = [], encima = (a, b, y) => { if (y >= 0) for (let x = Math.max(0, a); x <= Math.min(W - 1, b); x++) if (masc[y * W + x] > 127) return true; return false; }; // entre dos personas, o entre el brazo y el cuerpo, no se rellena
+    for (let y = 1; y < H - r - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x; if (masc[i] > 200 || !blanco(i)) continue;
+      let ab = 1, iz = 1, de = 1; while (ab <= r && masc[i + ab * W] <= 200) ab++; if (ab > r) continue;
+      while (iz <= R && x - iz >= 0 && masc[i - iz] <= 200) iz++; while (de <= R && x + de < W && masc[i + de] <= 200) de++;
+      if (iz <= R && de <= R && iz + de <= R * 1.4 && x - iz >= 0 && x + de < W && ![2, 4, 7].some(v => encima(x - R, x + R, y - v * r))) lleno.push(i);
+    }
+    for (const i of lleno) for (let b = -3; b <= 3; b++) for (let a = -3; a <= 3; a++) { const j = i + b * W + a; if (!a && !b || masc[j] > 90) masc[j] = 255; }
+    for (const i of lleno) if (masc[i - W] < 128) masc[i - W] = 128; // borde suave
+  }
   return { masc, W, H, hay };
+}
+
+/* ---------- distancia: qué está cerca (1) y qué lejos (0) ---------- */
+async function profundidad(bitmap, avisar, lado = 392) {
+  const e = lado / Math.max(bitmap.width, bitmap.height), W = mult(bitmap.width * e, 14), H = mult(bitmap.height * e, 14), t = tensor(bitmap, W, H, [.485, .456, .406], [.229, .224, .225]).t;
+  await bajar('profundidad', avisar); const { datos, dims } = await usar('profundidad', t), [h, w] = dims.slice(-2), o = Float32Array.from(datos).sort(), a = o[o.length * .01 | 0], b = o[o.length * .99 | 0];
+  return { z: Float32Array.from(datos, v => Math.max(0, Math.min(1.1, (v - a) / (b - a || 1)))), W: w, H: h };
 }
 
 async function borrar(rgba, masc, avisar) { // 512×512; masc 1 = quitar
@@ -131,7 +149,7 @@ function mitad(f) {
   return o;
 }
 
-let cola = Promise.resolve();
+let esc = null, cola = Promise.resolve();
 self.onmessage = ({ data }) => {
   cola = cola.then(async () => {
     const { id, op } = data;
@@ -143,11 +161,13 @@ self.onmessage = ({ data }) => {
         const r = await analizar(data.bitmap);
         data.bitmap.close();
         postMessage({ id, r }, [r.masc.buffer]);
-      } else if (op === 'luz') {
-        const { w, h } = data, n = w * h, a = await analizar(data.bitmap, 384), PA = new Float32Array(n); data.bitmap.close();
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) PA[y * w + x] = a.masc[(y * a.H / h | 0) * a.W + (x * a.W / w | 0)] / 255;
-        const r = pasarLuz(data.O, data.A, data.P, w, h, data.opciones, PA); for (const k in r) if (r[k] instanceof Float32Array) r[k] = mitad(r[k]);
-        postMessage({ id, r }, Object.values(r).filter(v => v?.buffer).map(v => v.buffer));
+      } else if (op === 'escena') { // distancia y cielo: una vez por foto
+        esc = null; const prof = await profundidad(data.bitmap, n => postMessage({ progresoLuz: n / TAM.profundidad })); data.bitmap.close();
+        const { fijas, ...e } = escena(data.O, data.P, prof, data.w, data.h); esc = e; for (const k in fijas) if (fijas[k] instanceof Float32Array) fijas[k] = mitad(fijas[k]);
+        postMessage({ id, r: fijas }, Object.values(fijas).filter(v => v?.buffer).map(v => v.buffer));
+      } else if (op === 'luz') { // la luz elegida, sobre esa misma escena
+        const r = iluminar(esc, data.q, data.espejo); r.per = mitad(r.per); r.fon = mitad(r.fon);
+        postMessage({ id, r }, [r.per.buffer, r.fon.buffer]);
       } else if (op === 'cara') {
         const r = await cara(data.bitmap, data.masc); data.bitmap.close();
         postMessage({ id, r }, r ? [r.fino.buffer, r.vivo.buffer, r.tono.buffer] : []);

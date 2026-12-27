@@ -1,65 +1,66 @@
-// Las luces: qué se le pide a la IA está en el servidor (RECETAS); aquí, cómo se pasa esa luz a la foto original.
+// Las luces. Todo se calcula en el móvil (local.js), así que no hay límite ni se envía ninguna foto.
+// q: [claridad en diafragmas, hacia rojo, hacia azul] para la persona (per), lo cercano y lo lejano; luz: la que entra por «dir» [derecha, abajo, de frente]
+// gris: el cielo nuevo solo si el de la foto es gris; azul: solo si es azul. expone: claridad a la que la cámara deja a la persona. cae: la luz está junto a la persona y se pierde con la distancia. plano: cuánto se ablandan las sombras. El cielo: tex (foto), cielo (degradado: arriba, medio, horizonte) o velo (el mismo cielo, con otro color: arriba y horizonte)
 export const MOMENTOS = [['cielo', 'Cambiar el cielo'], ['dia', 'De día'], ['noche', 'De noche']];
 export const LUCES = [
-  { id: 'amanecer', g: 'cielo', nombre: 'Amanecer', op: { cielo: true, blancos: .25, real: .7, tono: .8, sK: 16, amp: 1 } },
-  { id: 'ocaso', g: 'cielo', nombre: 'Atardecer', op: { cielo: true, blancos: .2, real: .5, tono: 1, sK: 16, amp: 1 } },
-  { id: 'crepusculo', g: 'cielo', nombre: 'Anochecer', op: { cielo: true, blancos: .2, real: .9, tono: .9, sK: 16, amp: 1 } },
-  { id: 'rojo', g: 'cielo', nombre: 'Cielo rojo', op: { cielo: true, blancos: .35, real: .85, tono: .8, tonoF: .7, sK: 16, amp: 1 } },
-  { id: 'flash', g: 'noche', nombre: 'Noche con flash', op: { nivel: -.1, soloNoche: true, tono: .5, tonoF: .45 }, luz: { curva: .75, brillo: .5, sombra: [.032, .012, .93] } },
-  { id: 'guirnalda', g: 'noche', nombre: 'Bombillas', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
-  { id: 'atardecer', g: 'dia', nombre: 'Hora dorada', op: { blancos: .3, real: .5, tono: 1, sK: 16, amp: 1 } },
-  { id: 'azul', g: 'noche', nombre: 'Hora azul', op: { blancos: .2, real: .6, tono: .9, sK: 16, amp: 1 } },
-  { id: 'sol', g: 'dia', nombre: 'Día de sol', op: { real: .6, tono: .8, sK: 16, amp: 1 } },
-  { id: 'bonita', g: 'dia', nombre: 'Luz suave', op: { fondo: .5, real: .6, tono: .8, sK: 20, amp: 1 } },
-  { id: 'farola', g: 'noche', nombre: 'Farola', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
-  { id: 'neon', g: 'noche', nombre: 'Neón', op: { real: .75, tono: 1, sK: 12, amp: 1 } },
-  { id: 'velas', g: 'noche', nombre: 'Velas', op: { blancos: .3, real: .85, tono: 1, sK: 16, amp: 1 } },
-  { id: 'contraluz', g: 'dia', nombre: 'Contraluz', op: { blancos: .15, cara: -.25, real: .5, tono: 1, sK: 14, amp: 1 }, luz: { bordeI: [1.5, .95, .5], bordeD: [1.5, .95, .5] } },
-  { id: 'playa', g: 'dia', nombre: 'Playa', op: { real: .6, tono: .8, sK: 16, amp: 1 } },
-  { id: 'navidad', g: 'noche', nombre: 'Navidad', op: { blancos: .33, real: .7, tono: 1, sK: 16, amp: 1 } },
-  { id: 'luna', g: 'noche', nombre: 'Luna llena', op: { blancos: .35, real: .7, tono: .8, sK: 16, amp: 1 } },
-  { id: 'lluvia', g: 'dia', nombre: 'Tras la lluvia', op: { blancos: .2, real: .7, tono: 1, sK: 14, amp: 1 } },
-  { id: 'disco', g: 'noche', nombre: 'Discoteca', op: { real: .75, tono: 1, sK: 12, amp: 1 }, luz: { bordeI: [1.1, .1, 1.1], bordeD: [1.3, .7, .15] } },
+  { id: 'amanecer', g: 'cielo', nombre: 'Amanecer', q: { tex: 'amanecer', per: [-.25, .12, -.05], cerca: [-.5, .1, .05], lejos: [-.15, .25, 0], luz: [.7, .55, -.5], dir: [-.8, -.25, .5], plano: .12 } },
+  { id: 'ocaso', g: 'cielo', nombre: 'Atardecer', q: { tex: 'ocaso', per: [-.45, .4, -.5], cerca: [-.85, .35, -.3], lejos: [-.4, .6, -.6], luz: [1.2, 1.0, -1.2], dir: [-.85, -.2, .45], plano: .18 } },
+  { id: 'crepusculo', g: 'cielo', nombre: 'Anochecer', q: { tex: 'crepusculo', per: [-1.5, -.3, .35], cerca: [-2.1, -.4, .6], lejos: [-2.2, -.4, .6], luz: [.5, 0, .2], dir: [0, -.8, .6], plano: .25 } },
+  { id: 'rojo', g: 'cielo', nombre: 'Cielo rojo', q: { tex: 'rojo', per: [-.75, .4, -.15], cerca: [-1.1, .35, -.05], lejos: [-1, .55, -.1], luz: [.9, .95, -.5], dir: [-.7, -.3, .6], plano: .18 } },
+  { id: 'atardecer', g: 'dia', nombre: 'Hora dorada', q: { velo: [[.80, .74, .70], [1.0, .78, .50]], per: [-.35, .5, -.55], cerca: [-.7, .45, -.45], lejos: [-.4, .6, -.65], luz: [1.5, .95, -1.2], dir: [-.9, -.15, .4], plano: .15 } },
+  { id: 'sol', g: 'dia', nombre: 'Día de sol', q: { gris: true, cielo: [[38, 102, 186], [92, 156, 218], [186, 212, 232]], velo: [[.86, .95, 1.06], [1, 1, 1]], per: [.1, .02, -.05], cerca: [.05, .02, -.05], lejos: [.05, 0, 0], luz: [1, .25, -.3], dir: [-.6, -.65, .5], lejosF: .3, plano: -.1 } },
+  { id: 'bonita', g: 'dia', nombre: 'Luz suave', q: { velo: [[1.05, 1.05, 1.04], [1.05, 1.05, 1.03]], per: [.35, .05, -.06], cerca: [.3, .04, -.04], lejos: [.3, .04, -.04], luz: [.35, .1, -.12], dir: [-.45, -.4, .8], plano: .15 } },
+  { id: 'playa', g: 'dia', nombre: 'Playa', q: { gris: true, cielo: [[58, 124, 190], [116, 178, 218], [200, 224, 232]], velo: [[.84, .96, 1.07], [.96, 1, 1.03]], per: [.2, .08, -.08], cerca: [.2, .06, -.06], lejos: [.2, 0, .02], luz: [.8, .25, -.3], dir: [-.5, -.65, .55], luz2: [.4, .3, -.35], dir2: [.2, .85, .5], plano: .08 } },
+  { id: 'contraluz', g: 'dia', nombre: 'Contraluz', q: { velo: [[1.02, .97, .9], [1.25, 1.05, .8]], per: [-.45, .15, -.12], cerca: [-.3, .35, -.35], lejos: [.15, .4, -.45], plano: .1 }, luz: { bordeI: [.55, .36, .2], bordeD: [.3, .2, .11] } },
+  { id: 'nublado', g: 'dia', nombre: 'Nublado', q: { azul: true, cielo: [[138, 147, 158], [168, 175, 182], [196, 200, 203]], per: [-.25, -.1, .08], cerca: [-.35, -.1, .08], lejos: [-.3, -.12, .12], luz: [.3, -.05, .05], dir: [0, -.8, .6], plano: .3 } },
+  { id: 'azul', g: 'noche', nombre: 'Hora azul', q: { tex: 'azul', per: [-1.5, -.45, .5], cerca: [-1.9, -.5, .6], lejos: [-1.9, -.35, .6], luz: [.4, .1, 0], dir: [-.3, -.7, .6], plano: .22 } },
+  { id: 'flash', g: 'noche', nombre: 'Noche con flash', q: { cielo: [[3, 4, 7], [5, 6, 10], [9, 9, 12]], cae: 2, expone: -1.3, per: [.35, -.03, -.03], cerca: [0, -.03, 0], lejos: [-6.5, 0, .15] }, luz: { curva: .75, brillo: .5, sombra: [.032, .012, .93] } },
+  { id: 'farola', g: 'noche', nombre: 'Farola', q: { cielo: [[7, 8, 14], [10, 11, 18], [24, 20, 20]], cae: 1.1, expone: -1.4, per: [-1.4, .55, -.8], cerca: [-1.7, .6, -.8], lejos: [-5, .2, .1], luz: [2.2, .8, -1.3], dir: [-.55, -.8, .3], plano: .12, mezcla: .8 } },
+  { id: 'neon', g: 'noche', nombre: 'Neón', q: { cielo: [[6, 7, 16], [9, 10, 24], [20, 14, 38]], cae: 1.3, expone: -1.5, per: [-1.5, .3, .9], cerca: [-2.3, .3, 1.2], lejos: [-5, .2, 1.2], luz: [1.5, 2.4, 1.2], dir: [-.95, -.1, .25], luz2: [1, -1.2, 1.9], dir2: [.95, -.1, .2], mezcla: .95 } },
+  { id: 'guirnalda', g: 'noche', nombre: 'Bombillas', q: { cielo: [[8, 14, 34], [15, 24, 52], [38, 38, 60]], cae: .9, per: [-1.0, .7, -1.0], cerca: [-1.5, .7, -1.1], lejos: [-4, .3, -.1], luz: [1, .8, -1.2], dir: [-.4, -.8, .5], plano: .15 } },
+  { id: 'velas', g: 'noche', nombre: 'Velas', q: { cielo: [[4, 4, 7], [6, 6, 9], [10, 8, 8]], cae: 1.7, expone: -1.6, per: [-1, .85, -1.5], cerca: [-1.4, .9, -1.6], lejos: [-6, .4, -.4], luz: [2, .5, -.9], dir: [-.45, .7, .5], plano: .08 } },
+  { id: 'luna', g: 'noche', nombre: 'Luna llena', q: { cielo: [[14, 23, 46], [23, 36, 64], [40, 54, 82]], per: [-1.9, -.55, .7], cerca: [-2.2, -.55, .75], lejos: [-2.7, -.55, .85], luz: [1.3, .1, 0], dir: [-.5, -.75, .35], plano: .15 } },
+  { id: 'disco', g: 'noche', nombre: 'Discoteca', q: { cielo: [[5, 4, 12], [8, 6, 18], [14, 8, 26]], cae: 1.5, expone: -1.5, per: [-1.5, .4, .9], cerca: [-2.4, .5, 1.2], lejos: [-5.5, .4, 1.2], luz: [1.6, 1.4, 2.4], dir: [-.9, -.35, .25], luz2: [1.5, 2, -1], dir2: [.95, -.2, .2], mezcla: .95 } },
 ];
 // Todavía en pruebas: no salen en la app hasta que queden naturales con todo tipo de fotos (al sacarlas: miniatura en luces/ y en sw.js)
-const EN_PRUEBAS = ['amanecer', 'ocaso', 'crepusculo', 'rojo', 'velas', 'contraluz', 'playa', 'navidad', 'luna', 'lluvia', 'disco'];
+const EN_PRUEBAS = ['contraluz'];
 export const ACTIVAS = LUCES.filter(l => !EN_PRUEBAS.includes(l.id));
 const NORMAL = { curva: .35, brillo: .25 };
-export const SERVIDOR = 'https://retoca-ia.polexpositored1.workers.dev';
 
 const lienzo = (o, w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; if (o) x.drawImage(o, 0, 0, w, h); return c; };
 const dato = c => c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-const pausa = ms => new Promise(r => setTimeout(r, ms));
-export class Fallo extends Error { constructor(tipo) { super(tipo); this.tipo = tipo; } }
-
-// Con el cielo negro no se distingue el pelo del cielo: mejor avisar que dejar un cerco (y no se gasta una luz)
+// Con el cielo negro no se distingue el pelo del cielo: mejor avisar que dejar un cerco
 export function esNoche(base) {
   const w = 48, h = Math.max(8, Math.round(48 * base.height / base.width)), d = dato(lienzo(base, w, h)), n = w * Math.round(h * .3); let s = 0;
   for (let i = 0; i < n; i++) if (.3 * d[i * 4] + .59 * d[i * 4 + 1] + .11 * d[i * 4 + 2] < 48) s++;
   return s > n * .6;
 }
 
-// Envía una copia pequeña de la foto y recibe la misma foto con otra luz
-export async function pedirLuz(base, id, semilla, clave) {
-  const k = 496 / Math.max(base.width, base.height), m = v => Math.max(128, Math.round(v * k / 16) * 16), w = m(base.width), h = m(base.height);
-  const foto = await new Promise(r => lienzo(base, w, h).toBlob(r, 'image/jpeg', .93));
-  for (let intento = 0; ; intento++) {
-    const f = new FormData(); f.append('foto0', foto, 'f.jpg'); f.append('receta', id); f.append('ancho', w * 2); f.append('alto', h * 2); f.append('semilla', semilla);
-    let r; try { r = await fetch(SERVIDOR, { method: 'POST', headers: { 'X-Clave': clave }, body: f, signal: AbortSignal.timeout?.(60000) }); }
-    catch (e) { throw new Fallo(navigator.onLine === false ? 'red' : e.name === 'TimeoutError' ? 'lenta' : 'red'); }
-    if (r.ok) { const i = new Image(); i.src = 'data:image/jpeg;base64,' + await r.text(); try { await i.decode(); } catch { throw new Fallo('ia'); } return i; }
-    const tipo = (await r.json().catch(() => ({}))).error || 'ia';
-    if (tipo === 'espera' && intento < 4) { await pausa(9000); continue; }
-    if (r.status === 502 && intento < 1) { await pausa(1200); continue; }
-    throw new Fallo(r.status === 402 ? 'cuota' : r.status === 422 ? 'rechazo' : tipo);
-  }
+// Lo que hace falta saber de una foto antes de ponerle luces: distancia, cielo y contornos. Una vez por foto
+export async function mirar(base, masc, pedir) {
+  const e = 640 / Math.max(base.width, base.height), w = Math.round(base.width * e), h = Math.round(base.height * e), mc = lienzo(null, masc.W, masc.H), id = new ImageData(masc.W, masc.H);
+  for (let i = 0; i < masc.masc.length; i++) { id.data[i * 4] = masc.masc[i]; id.data[i * 4 + 3] = 255; } mc.getContext('2d').putImageData(id, 0, 0);
+  const pd = dato(lienzo(mc, w, h)), P = Float32Array.from({ length: w * h }, (_, i) => pd[i * 4] / 255), bitmap = await createImageBitmap(base);
+  return pedir('escena', { O: dato(lienzo(base, w, h)), P, w, h, bitmap }, [bitmap]);
 }
 
-// Pasa esa luz a la foto original. masc: silueta de la persona; pedir: habla con ia.js
-export async function aplicarLuz(base, img, masc, L, pedir) {
-  const e = 640 / Math.max(img.naturalWidth, img.naturalHeight), w = Math.round(img.naturalWidth * e), h = Math.round(img.naturalHeight * e);
-  const mc = lienzo(null, masc.W, masc.H), id = new ImageData(masc.W, masc.H); for (let i = 0; i < masc.masc.length; i++) { id.data[i * 4] = masc.masc[i]; id.data[i * 4 + 3] = 255; } mc.getContext('2d').putImageData(id, 0, 0);
-  const pd = dato(lienzo(mc, w, h)), P = Float32Array.from({ length: w * h }, (_, i) => pd[i * 4] / 255), bitmap = await createImageBitmap(img);
-  return pedir('luz', { O: dato(lienzo(base, w, h)), A: dato(lienzo(img, w, h)), P, w, h, opciones: L.op, bitmap }, [bitmap]);
+const fotos = new Map(), abrir = n => fotos.get(n) ?? fotos.set(n, (async () => { const i = new Image(); i.src = new URL(`cielos/${n}.jpg`, import.meta.url); await i.decode(); return i; })().catch(e => { fotos.delete(n); throw e; })).get(n);
+// El cielo nuevo, apoyado en el horizonte de la foto
+function pintarCielo(q, foto, prop, horizonte, gira) {
+  const W = prop > 1 ? 1400 : Math.round(1400 * prop), H = prop > 1 ? Math.round(1400 / prop) : 1400, y1 = Math.max(8, Math.round(H * horizonte)), c = lienzo(null, W, H), x = c.getContext('2d');
+  if (foto) {
+    const a = foto.naturalWidth, b = foto.naturalHeight, z = Math.max(W / a, y1 / b); if (gira) { x.translate(W, 0); x.scale(-1, 1); }
+    x.drawImage(foto, (W - a * z) / 2, y1 - b * z, a * z, b * z); if (y1 < H) x.drawImage(foto, 0, b - 1, a, 1, (W - a * z) / 2, y1 - 1, a * z, H - y1 + 1);
+  } else {
+    const d = x.createImageData(W, H), G = q.cielo; for (let y = 0, i = 0; y < H; y++) { const t = Math.min(1, y / y1), k = t < .6 ? 0 : 1, r = k ? (t - .6) / .4 : t / .6; for (let X = 0; X < W; X++, i += 4) { const u = Math.random() - .5; for (let j = 0; j < 3; j++) d.data[i + j] = G[k][j] + (G[k + 1][j] - G[k][j]) * r + u * 1.6 + .5; d.data[i + 3] = 255; } } // con algo de grano: un degradado limpio hace escalones
+    x.putImageData(d, 0, 0);
+  }
+  return c;
 }
-export const parametros = L => ({ ...NORMAL, ...L.luz });
+
+// La luz elegida, lista para el motor: { capa, cielo }
+export async function prepararLuz(L, vista, prop, espejo, pedir) {
+  const q = L.q, nuevo = vista.hayCielo && (q.tex || q.cielo) && !(q.gris && vista.azul) && !(q.azul && !vista.azul), [foto, r] = await Promise.all([nuevo && q.tex ? abrir(q.tex) : null, pedir('luz', { q, espejo })]);
+  return { capa: { ...vista, per: r.per, fon: r.fon, loc: [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
+}
+export const parametros = (L, vista) => { const l = { ...NORMAL, ...L.luz }; if (l.sombra) l.sombra = [l.sombra[0], l.sombra[1], l.sombra[2] * (vista?.pared ?? 1)]; return l; };
