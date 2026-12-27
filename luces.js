@@ -1,6 +1,8 @@
-// Las luces. Todo se calcula en el móvil (local.js), así que no hay límite ni se envía ninguna foto.
+// Las luces. Con la clave de la familia, la luz la hace una IA (servidor/) y fundir.js la une con la foto original.
+// Sin clave, sin internet o cuando se acaba lo gratis del día, se calcula en el móvil (local.js, lo que sigue): sin límite, aunque más sencilla.
 // q: [claridad en diafragmas, hacia rojo, hacia azul] para la persona (per), lo cercano y lo lejano; luz: la que entra por «dir» [derecha, abajo, de frente]
 // gris: el cielo nuevo solo si el de la foto es gris; azul: solo si es azul. expone: claridad a la que la cámara deja a la persona. cae: la luz está junto a la persona y se pierde con la distancia. plano: cuánto se ablandan las sombras. El cielo: tex (foto), cielo (degradado: arriba, medio, horizonte) o velo (el mismo cielo, con otro color: arriba y horizonte)
+import { pedirIA } from './nube.js';
 export const MOMENTOS = [['cielo', 'Cambiar el cielo'], ['dia', 'De día'], ['noche', 'De noche']];
 export const LUCES = [
   { id: 'amanecer', g: 'cielo', nombre: 'Amanecer', q: { tex: 'amanecer', per: [-.25, .12, -.05], cerca: [-.5, .1, .05], lejos: [-.15, .25, 0], luz: [.7, .55, -.5], dir: [-.8, -.25, .5], plano: .12 } },
@@ -14,7 +16,7 @@ export const LUCES = [
   { id: 'contraluz', g: 'dia', nombre: 'Contraluz', q: { velo: [[1.02, .97, .9], [1.25, 1.05, .8]], per: [-.45, .15, -.12], cerca: [-.3, .35, -.35], lejos: [.15, .4, -.45], plano: .1 }, luz: { bordeI: [.55, .36, .2], bordeD: [.3, .2, .11] } },
   { id: 'nublado', g: 'dia', nombre: 'Nublado', q: { azul: true, cielo: [[138, 147, 158], [168, 175, 182], [196, 200, 203]], per: [-.25, -.1, .08], cerca: [-.35, -.1, .08], lejos: [-.3, -.12, .12], luz: [.3, -.05, .05], dir: [0, -.8, .6], plano: .3 } },
   { id: 'azul', g: 'noche', nombre: 'Hora azul', q: { tex: 'azul', per: [-1.5, -.45, .5], cerca: [-1.9, -.5, .6], lejos: [-1.9, -.35, .6], luz: [.4, .1, 0], dir: [-.3, -.7, .6], plano: .22 } },
-  { id: 'flash', g: 'noche', nombre: 'Noche con flash', q: { cielo: [[6, 7, 11], [8, 9, 14], [15, 14, 17]], limpia: .8, per: [0, 0, 0], cerca: [0, 0, 0], lejos: [0, 0, 0], flash: { casa: [-3.6, .4, -.75], fuera: [-4.8, .1, .1], piel: -.7, expone: -.75, techo: -.25, tono: [-.03, .04], esquinas: 1.3, canto: 1.3, aplana: [.65, .75], palida: [0, .02], pelo: .6, mechas: .45, brilla: 1.25, refilon: .8 } }, luz: { curva: .3, brillo: 0, sombra: [.0065, .003, .85], brilloPiel: [.12, .12, .122], grano: 2.2, duro: 1, movil: { lado: 1600, nr: .3, afil: .3, croma: 1, purpura: 0, jpeg: 80 } } },
+  { id: 'flash', g: 'noche', nombre: 'Noche con flash', q: { cielo: [[8, 9, 16], [12, 12, 20], [32, 26, 27]], limpia: .8, per: [0, 0, 0], cerca: [0, 0, 0], lejos: [0, 0, 0], flash: { casa: [-3.6, .4, -.75], fuera: [-4.3, .1, .05], piel: -1.75, expone: -1.85, techo: -1.4, caida: [.9, 2.1], tono: [-.03, .04], esquinas: 1.3, canto: 1.3, aplana: [.65, .75], palida: [0, .02], pelo: .6, mechas: .45, brilla: 1.25, refilon: .8 } }, luz: { curva: .3, brillo: 0, sombra: [.0065, .003, .85], brilloPiel: [.12, .12, .122], grano: 2.2, duro: 1, movil: { lado: 1600, nr: .3, afil: .3, croma: 1, purpura: 0, jpeg: 80 } } },
   { id: 'farola', g: 'noche', nombre: 'Farola', q: { cielo: [[7, 8, 14], [10, 11, 18], [24, 20, 20]], cae: 1.1, expone: -1.4, per: [-1.4, .55, -.8], cerca: [-1.7, .6, -.8], lejos: [-5, .2, .1], luz: [2.2, .8, -1.3], dir: [-.55, -.8, .3], plano: .12, mezcla: .8 } },
   { id: 'neon', g: 'noche', nombre: 'Neón', q: { cielo: [[6, 7, 16], [9, 10, 24], [20, 14, 38]], cae: 1.3, expone: -1.5, per: [-1.5, .3, .9], cerca: [-2.3, .3, 1.2], lejos: [-5, .2, 1.2], luz: [1.5, 2.4, 1.2], dir: [-.95, -.1, .25], luz2: [1, -1.2, 1.9], dir2: [.95, -.1, .2], mezcla: .95 } },
   { id: 'guirnalda', g: 'noche', nombre: 'Bombillas', q: { cielo: [[8, 14, 34], [15, 24, 52], [38, 38, 60]], cae: .9, per: [-1.0, .7, -1.0], cerca: [-1.5, .7, -1.1], lejos: [-4, .3, -.1], luz: [1, .8, -1.2], dir: [-.4, -.8, .5], plano: .15 } },
@@ -66,3 +68,28 @@ export async function prepararLuz(L, vista, prop, espejo, pedir) {
   return { capa: { ...vista, per: r.per, fon: r.fon, sombraA: r.sombraA, espejo: r.espejo, loc: r.loc ?? [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
 }
 export const parametros = (L, vista) => { const l = { ...NORMAL, ...(L.g === 'noche' && L.q.cae ? DE_NOCHE : null), ...L.luz }; if (l.sombra && vista) { l.ambiente = vista.sombraA; if (vista.espejo) l.sombra = [-l.sombra[0], l.sombra[1], l.sombra[2]]; } return l; };
+
+/* ---------- la luz hecha por la IA ---------- */
+const NOCHE_IA = { grano: 1.1, movil: { lado: 1900, nr: .12, afil: .3, croma: .5, purpura: 0, jpeg: 88 } }, FLASH_IA = { grano: 1.2, movil: { lado: 1700, nr: .15, afil: .35, croma: .7, purpura: 0, jpeg: 84 } }, DIA_IA = { grano: .45 };
+export const parametrosIA = L => L.id === 'flash' ? FLASH_IA : L.g === 'noche' || L.id === 'crepusculo' ? NOCHE_IA : DIA_IA;
+const jpeg = (c, q) => new Promise(r => c.toBlob(r, 'image/jpeg', q));
+// Envía una copia reducida (como mucho 1120 puntos) y recibe la misma foto con otra luz, al mismo tamaño: así respeta la postura, el pelo y las letras
+// Con una salida pequeña la IA cambia más la luz (quita las sombras del sol); con una grande respeta más las cosas. Cada luz empieza por la suya
+const GRANDES = ['farola', 'neon', 'guirnalda', 'velas', 'disco'];
+async function pedirLuz(base, id, lugar, semilla, clave, grande) {
+  const k = grande ? 992 / Math.max(base.width, base.height) : Math.sqrt(553e3 / (base.width * base.height)), m = v => Math.max(256, Math.min(1120, Math.round(v * k / 16) * 16)), w = m(base.width), h = m(base.height);
+  return { img: await pedirIA({ foto: await jpeg(lienzo(base, w, h), .93), receta: id, lugar, ancho: w, alto: h, semilla, clave }), w, h };
+}
+// lugar: 'fuera' si se ve cielo, 'dentro' si no (así la IA no se inventa ventanas).
+// Pide la luz, la une con la foto y repasa el resultado. Si ha salido algo que no estaba (unas gafas) o se ha movido la foto, prueba otra vez y se queda con la mejor
+export async function luzIA(base, L, lugar, version, clave, pedir) {
+  let mejor = null;
+  for (let i = 0; i < 3; i++) {
+    let r; try { r = await pedirLuz(base, L.id, lugar, version * 10 + i, clave, GRANDES.includes(L.id) !== (i === 1)); } catch (e) { if (mejor) break; throw e; }
+    const { w, h } = r, O = dato(lienzo(base, w, h)), A = dato(lienzo(r.img, w, h)), ojos = await createImageBitmap(lienzo(base, w, h)); r.img.close();
+    const u = await pedir('fundir', { O, A, w, h, bitmap: ojos, flash: L.id === 'flash' }, [A.buffer, ojos]); u.capa = { fus: u.fus, fob: new Uint8Array(O.buffer), w, h, ml: 0 };
+    if (!mejor || u.nota > mejor.nota) mejor = u; if (mejor.nota > .55) break;
+  }
+  if (mejor.nota < .3) throw new Error('la IA ha cambiado a la persona'); // antes que enseñar a otra persona, la calcula el móvil
+  return { capa: mejor.capa, cielo: null };
+}

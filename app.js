@@ -1,7 +1,7 @@
 import { crearMotor, AJUSTES0 } from './motor.js';
 import { CAMARAS, FAMILIAS } from './camaras.js';
 import { ACABADOS, medir } from './acabados.js';
-import { LUCES, ACTIVAS, MOMENTOS, mirar, prepararLuz, esNoche, parametros } from './luces.js';
+import { LUCES, ACTIVAS, MOMENTOS, mirar, prepararLuz, esNoche, parametros, luzIA, parametrosIA } from './luces.js';
 
 const $ = id => document.getElementById(id);
 const AJUSTES = [['brillo', 'Brillo', -1], ['sombras', 'Aclarar sombras', -1], ['luces', 'Suavizar luces', 0], ['contraste', 'Contraste', -1], ['calidez', 'Frío o cálido', -1], ['viveza', 'Viveza', -1], ['nitidez', 'Detalle', 0]];
@@ -13,7 +13,15 @@ const CALIDADES = [
 const NADA = Object.freeze({ luz: null, version: 1, fLuz: 1, camara: null, fCam: 1, fecha: false, pro: null, fPro: 1, cara: null, aj: AJUSTES0 });
 const CARAS = [['Original', null], ['Natural', [.8, .5, .5, .4]], ['Máximo', [1, .95, .9, .8]]], PARTES = ['Granitos', 'Arrugas', 'Tono y ojeras', 'Ojos y sonrisa'];
 
-try { localStorage.removeItem('clave'); localStorage.removeItem('permiso'); } catch { /* modo privado */ } // ya no hacen falta: las luces se calculan en el móvil
+// La clave de la familia viaja en el enlace (#c=…) y se recuerda en el móvil: con ella, las luces las hace la IA
+const guardado = { ver: k => { try { return localStorage.getItem(k); } catch { return null; } }, poner: (k, v) => { try { localStorage.setItem(k, v); } catch { /* modo privado */ } } };
+const clave = new URLSearchParams(location.hash.slice(1)).get('c') || guardado.ver('clave') || ''; if (clave) guardado.poner('clave', clave);
+let permiso = guardado.ver('permiso'), descanso = +guardado.ver('descanso') || 0; // descanso: hasta cuándo se ha acabado lo gratis
+function sinIA(tipo) { // la IA no puede ahora: sigue el móvil solo. El aviso sale una vez
+  if (tipo === 'cuota') { descanso = new Date().setUTCHours(24, 0, 0, 0); guardado.poner('descanso', descanso); avisar('Por hoy se ha acabado la inteligencia artificial gratis. Puedes seguir sin límite con tu móvil, aunque queda menos real. Mañana vuelve sola.'); }
+  else if (tipo) descanso = Math.max(descanso, Date.now() + 90000); // sin conexión con ella: no se insiste durante un rato
+}
+const hayIA = () => !!clave && permiso !== 'no' && Date.now() > descanso && navigator.onLine !== false;
 
 let motor = crearMotor($('lienzo'));
 let base = null;            // foto a tamaño completo (canvas), con lo borrado y la calidad mejorada
@@ -106,9 +114,16 @@ function mirarFoto() { // una sola vez por foto
 let enLuz = false, luego = null; // si tocas otra luz mientras se calcula, gana la última
 async function calcularLuz(id, version) { // deja lista esa luz para la foto de ahora
   const llave = id + version, L = LUCES.find(l => l.id === id), mio = turno; let v = null;
-  const hacer = async () => { v = await mirarFoto(); return mio === turno && prepararLuz(L, v, base.width / base.height, version === 2, pedir); };
+  const hacer = async () => {
+    v = await mirarFoto(); if (mio !== turno) return null;
+    if (hayIA()) try { const c = await luzIA(base, L, v.hayCielo ? 'fuera' : 'dentro', version, clave, pedir); return c; } catch (e) {
+      console.warn('luz', e.tipo ?? e); if (mio !== turno) return null;
+      sinIA(e.tipo);
+    }
+    return mio === turno && prepararLuz(L, v, base.width / base.height, version % 2 === 0, pedir);
+  };
   enLuz = true; $('editor').classList.add('con-luz'); ocupar(true);
-  const t = setTimeout(() => { if ($('estado').hidden) estado('Mirando tu foto…'); }, 250); // la segunda luz sale tan rápido que no hace falta decir nada
+  const t = setTimeout(() => { if ($('estado').hidden) estado(hayIA() ? [`${L.nombre}: preparando la luz…`, 'Colocándola en tu foto…', 'Repasando cada detalle…', 'Ya casi está…'] : 'Mirando tu foto…'); }, 250); // la segunda luz sale tan rápido que no hace falta decir nada
   try {
     const c = await hacer().catch(e => { console.error(e); mirada = null; return hacer(); }); // si el móvil cerró el cálculo por falta de memoria, se empieza de nuevo
     if (mio !== turno) return null;
@@ -118,6 +133,9 @@ async function calcularLuz(id, version) { // deja lista esa luz para la foto de 
   } catch (e) { console.error(e); if (mio === turno) avisar(navigator.onLine === false ? 'La primera vez, las luces necesitan internet para prepararse.' : 'No he podido poner esa luz. Prueba otra vez.'); return null; }
   finally { clearTimeout(t); if (mio === turno) { enLuz = false; $('editor').classList.remove('con-luz'); ocupar(false); } }
 }
+function pedirPermiso() { // una sola vez: la foto sale del móvil
+  return new Promise(si => { const d = $('permiso'); d.returnValue = ''; d.onclose = () => { if (d.returnValue) { permiso = d.returnValue; guardado.poner('permiso', permiso); } si(); }; d.showModal(); });
+}
 const senalar = id => document.querySelectorAll('.tira[data-l]').forEach(b => b.setAttribute('aria-pressed', b.dataset.l === id));
 async function ponerLuz(id, version = 1) {
   if (ocupado) { if (enLuz) { luego = [id, version]; senalar(id); } return; }
@@ -125,6 +143,7 @@ async function ponerLuz(id, version = 1) {
   const L = LUCES.find(l => l.id === id), mio = turno;
   if (L.g === 'cielo' && esNoche(base)) { marcar(); return avisar('Para cambiar el cielo hace falta una foto de día. En esta, prueba las luces de noche.'); }
   if (!capas.has(id + version)) {
+    if (clave && !permiso) await pedirPermiso(); if (mio !== turno) return;
     senalar(id); const v = await calcularLuz(id, version); if (mio !== turno) return;
     const otra = luego; luego = null; if (otra && otra + '' !== [id, version] + '') return ponerLuz(...otra);
     if (!v) return marcar();
@@ -147,7 +166,7 @@ function escena(q, sinMarco) { // de lo elegido a lo que entiende el motor
   if (capa && capaPuesta !== llave) { motor.luz(capa.capa, capa.cielo); capaPuesta = llave; }
   const cam = CAMARAS.find(c => c.id === q.camara)?.p;
   const pro = ACABADOS.find(a => a.id === q.pro)?.p, m = (pro || cam) && medida(), z = m && L ? 1 - .8 * q.fLuz : 1;
-  return { cara: rostro && q.cara || null, pro, fPro: q.fPro * (L ? 1 - .35 * q.fLuz : 1), auto: m && { ev: m.ev * z, wb: m.wb.map(v => 1 + (v - 1) * z), ruido: m.ruido, quema: m.quema * z }, luz: L ? { ...parametros(L, capa.capa), fuerza: q.fLuz } : { fuerza: 0 }, camara: sinMarco && cam ? { ...cam, marco: null } : cam, fuerza: cam ? q.fCam : 0, ajustes: q.aj, sinDeco: !q.fecha || !cam };
+  return { cara: rostro && q.cara || null, pro, fPro: q.fPro * (L ? 1 - .35 * q.fLuz : 1), auto: m && { ev: m.ev * z, wb: m.wb.map(v => 1 + (v - 1) * z), ruido: m.ruido, quema: m.quema * z }, luz: L ? { ...(capa.capa.fus ? parametrosIA(L) : parametros(L, capa.capa)), fuerza: q.fLuz } : { fuerza: 0 }, camara: sinMarco && cam ? { ...cam, marco: null } : cam, fuerza: cam ? q.fCam : 0, ajustes: q.aj, sinDeco: !q.fecha || !cam };
 }
 const medidas = new WeakMap(); // cuánta luz y cuánto ruido tiene la foto
 function medida() {
@@ -257,7 +276,8 @@ const PANELES = {
     return [
       grupos({ id: '', nombre: 'Original' }, MOMENTOS.filter(m => ACTIVAS.some(l => l.g === m[0])), ACTIVAS, l => crea('button', { className: 'tira', data: { l: l.id }, onclick: e => { llevar(e.currentTarget); ponerLuz(l.id, p.luz === l.id ? p.version : 1); } },
         l.id ? crea('img', { src: `luces/${l.id}.jpg`, alt: '', width: 176, height: 220, loading: 'lazy' }) : mini(), l.nombre)),
-      crea('div', { className: 'pie', data: { si: 'luz' } }, mando('Intensidad', () => p.fLuz, v => ({ ...p, fLuz: v })), crea('button', { className: 'suave', textContent: 'Luz del otro lado', onclick: () => ponerLuz(p.luz, p.version % 2 + 1) })),
+      crea('div', { className: 'pie', data: { si: 'luz', ia: 'no' } }, mando('Intensidad', () => p.fLuz, v => ({ ...p, fLuz: v })), crea('button', { className: 'suave', textContent: 'Luz del otro lado', onclick: () => ponerLuz(p.luz, p.version % 2 + 1) })),
+      crea('div', { className: 'pie', data: { si: 'luz', ia: 'si' } }, crea('p', { className: 'nota', textContent: '¿No te convence? Pide otra.' }), crea('button', { className: 'suave', textContent: 'Otra versión', onclick: () => ponerLuz(p.luz, p.version % 3 + 1) })),
       crea('p', { className: 'pie nota', data: { no: 'luz' }, textContent: 'Toca una luz. Puedes probar todas las que quieras.' })];
   },
   camara() {
@@ -309,7 +329,7 @@ function marcar() {
   document.querySelectorAll('.tira').forEach(b => { const { l, c, a } = b.dataset; b.setAttribute('aria-pressed', (l ?? c ?? a) === ((l != null ? p.luz : c != null ? p.camara : p.pro) || '')); });
   document.querySelectorAll('[data-cara]').forEach(b => b.setAttribute('aria-pressed', igual(CARAS[b.dataset.cara][1], p.cara?.some(v => v) ? p.cara : null)));
   document.querySelectorAll('#panel input[type=range]').forEach(r => { r.value = r.leer(); relleno(r); });
-  document.querySelectorAll('.pie').forEach(e => e.hidden = e.dataset.si ? !p[e.dataset.si] : !!p[e.dataset.no]);
+  const conIA = capas.get(p.luz + p.version)?.capa.fus ? 'si' : 'no'; document.querySelectorAll('.pie').forEach(e => e.hidden = e.dataset.si ? !p[e.dataset.si] || !!e.dataset.ia && e.dataset.ia !== conIA : !!p[e.dataset.no]);
   $('fecha')?.setAttribute('aria-pressed', p.fecha);
 }
 function apuntar() {
@@ -366,7 +386,7 @@ cp.onpointerdown = e => { if (ocupado || !e.isPrimary) return; cp.setPointerCapt
 cp.onpointermove = e => { if (ultimo && e.isPrimary && !ocupado) trazo(e); };
 cp.onpointerup = cp.onpointercancel = () => ultimo = null;
 
-const BORRANDO = ['Mirando qué has pintado…', 'Quitándolo…', 'Rellenando con tu propia foto…', 'Ya casi está…'];
+const BORRANDO = ['Mirando qué has pintado…', 'Quitándolo…', 'Rellenando con tu propia foto…', 'Mirando que no quede nada raro…', 'Ya casi está…'];
 let borrando = false, ojeada = null, cambios = 0, fotosVistas = 0; const numero = new WeakMap(), versionFoto = () => { if (!numero.has(base)) numero.set(base, ++fotosVistas); return numero.get(base) + '.' + cambios; }; // de qué foto se ha adelantado ya el trabajo
 async function ojear() { // en silencio, mientras se pinta: así «Borrar» tarda menos
   const mio = versionFoto(); if (ojeada === mio) return; ojeada = mio;
@@ -376,11 +396,12 @@ async function quitar() {
   if (ocupado || !trazos) return;
   const w = cp.width, h = cp.height, px = xp.getImageData(0, 0, w, h).data, d = new Uint8Array(w * h); let hay = 0; for (let i = 0; i < d.length; i++) if (px[i * 4 + 3] > 60) { d[i] = 1; hay++; }
   if (hay < 12) { limpiarTrazos(); return; }
+  if (clave && !permiso) await pedirPermiso();
   ocupar(true); borrando = true; const mio = base; $('quitar').disabled = true; estado(BORRANDO);
   const trozos = [], x = base.getContext('2d');
   try {
     const m = await persona().catch(() => null), bitmap = await createImageBitmap(base);
-    const { T } = await pedir('borrar', { bitmap, trazos: { d, w, h }, masc: m?.hay ? { hay: true, W: m.W, H: m.H, masc: m.masc.slice() } : null, llave: versionFoto() }, [bitmap]);
+    const { T, fallo } = await pedir('borrar', { clave: hayIA() ? clave : '', bitmap, trazos: { d, w, h }, masc: m?.hay ? { hay: true, W: m.W, H: m.H, masc: m.masc.slice() } : null, llave: versionFoto() }, [bitmap]); sinIA(fallo);
     if (mio === base) for (const t of T) { trozos.push({ x: t.x, y: t.y, d: x.getImageData(t.x, t.y, t.w, t.h) }); x.putImageData(new ImageData(t.d, t.w, t.h), t.x, t.y); }
   } catch (e) {
     console.error(e); avisar(navigator.onLine === false ? 'La primera vez, borrar necesita internet.' : 'No he podido borrarlo. Prueba a pintar una zona más pequeña.');

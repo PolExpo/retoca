@@ -206,17 +206,64 @@ function rareza(d, m, v) { // cuánto de lo imaginado tiene colores que no hay a
   if (n < 500) return 0; const hay = k => { let s = 0; for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let c = -1; c <= 1; c++) s += cu[k + a * 256 + b * 16 + c] || 0; return s; };
   for (let i = 0; i < m.length; i++) if (m[i]) { q++; if (hay(ca(i)) < n * .006) mal++; } return mal / (q || 1);
 }
-async function rellena(f, W, H, M, w, h, P, rellenar, { tapar, orilla, cielo }, notas) { // M: lo que se quita (w×h), P: persona, de la que no se copia
+// Coloca lo imaginado por la IA sobre la foto. Fuera del hueco las dos tienen que ser iguales: ahí se mide cuánto se ha movido y cuánto cambian el tono, la nitidez y el grano, y se corrige dentro
+function encaja(b, r, m) { // a 512: desplazamiento y diferencia de tono
+  const l = lejania(m, 512, 512), idx = [], G = d => { const o = new Float32Array(262144); for (let i = 0; i < o.length; i++) o[i] = d[i * 4] * .3 + d[i * 4 + 1] * .6 + d[i * 4 + 2] * .1; const q = suave(o, 512, 512, 6); return o.map((v, i) => v - q[i]); }, gb = G(b), gr = G(r);
+  for (let i = 0; i < 262144; i++) { const x = i % 512, y = i / 512 | 0; if (l[i] > 4 && l[i] < 45 && x > 6 && y > 6 && x < 505 && y < 505) idx.push(i); } let mx = 0, my = 0, me = Infinity;
+  if (idx.length > 300) for (let dy = -5; dy <= 5; dy++) for (let dx = -5; dx <= 5; dx++) { let e = 0; const t = dy * 512 + dx; for (let k = 0; k < idx.length; k += 2) e += Math.min(40, Math.abs(gr[idx[k]] - gb[idx[k] + t])); e *= 1 + .004 * (dx * dx + dy * dy); if (e < me) { me = e; mx = dx; my = dy; } }
+  const q = Float32Array.from(l, v => v > 2 && v < 50 ? 1 : 0), S = [6, 22, 70], den = S.map(s => suave(q, 512, 512, s)), en = i => Math.min(511, Math.max(0, (i / 512 | 0) + my)) * 512 + Math.min(511, Math.max(0, i % 512 + mx));
+  const tono = [0, 1, 2].map(c => { const d = new Float32Array(262144); for (let i = 0; i < d.length; i++) if (q[i]) d[i] = lim(r[i * 4 + c] - b[en(i) * 4 + c], -45, 45); const D = S.map(s => suave(d, 512, 512, s)), o = new Float32Array(262144); for (let i = 0; i < o.length; i++) { let f = 1, v = 0; for (let k = 0; k < 3; k++) { const p = Math.min(1, den[k][i] * 4) * f; if (den[k][i] > 1e-3) { v += D[k][i] / den[k][i] * p; f -= p; } } o[i] = v; } return o; });
+  const o = new Uint8ClampedArray(b.length); for (let i = 0; i < 262144; i++) { const j = en(i); for (let c = 0; c < 3; c++) o[i * 4 + c] = b[j * 4 + c] + tono[c][i]; o[i * 4 + 3] = 255; }
+  return { d: o, tono, mx, my };
+}
+function pega(f, X, Y, L, A, al, m5, ia, azar) { // a tamaño completo
+  const d = leer(f, X, Y, L, A, L, A), [, xh] = hoja(L, A); xh.drawImage(ia.hoja, 0, 0, L, A); xh.drawImage(ia.hoja, -ia.mx * L / 512, -ia.my * A / 512, L, A); const h = xh.getImageData(0, 0, L, A).data, T = ia.tono.map(t => estira(t, 512, 512, 0, 0, 512, 512, L, A)), l5 = lejania(m5, 512, 512), l = estira(l5.map(v => Math.min(v, 99)), 512, 512, 0, 0, 512, 512, L, A);
+  const R = Math.max(1, Math.round(Math.max(L, A) / ia.hoja.width)), n = L * A, cl = s => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = s[i * 4] * .3 + s[i * 4 + 1] * .6 + s[i * 4 + 2] * .1; return o; }, fin = s => { const q = suave(s, L, A, R); return s.map((v, i) => v - q[i]); }, a = fin(cl(d)), lh = cl(h), b = fin(lh), alto = extremo(lh, L, A, R, Math.max), pa = [], pb = [];
+  for (let i = 0; i < n; i += 3) if (l[i] > 5 && l[i] < 50) { pa.push(Math.abs(a[i])); pb.push(Math.abs(b[i])); } pa.sort((x, y) => x - y); pb.sort((x, y) => x - y); const en = (p, k) => p.length ? p[p.length * k | 0] : 0;
+  const nitidez = lim(en(pa, .9) / (en(pb, .9) + .3), 1, 2.2) - 1, grano = Math.min(9, Math.sqrt(Math.max(0, en(pa, .35) ** 2 - (en(pb, .35) * (1 + nitidez)) ** 2)) * 2.6), ru = azar(L, A); pega.ver = [ia.mx, ia.my, +nitidez.toFixed(2), +grano.toFixed(2)];
+  for (let i = 0; i < n; i++) { const m = Math.min(1, al[i] * 2.2); if (m <= .003) continue; const e = Math.min(b[i] * nitidez, alto[i] - lh[i] + 2) + ru[i] * grano; // al dar nitidez no debe salir un filo blanco
+    for (let c = 0; c < 3; c++) { const j = i * 4 + c; d[j] += (h[j] + T[c][i] + e - d[j]) * m; } }
+  return { x: X, y: Y, w: L, h: A, d };
+}
+// La mancha sin entrantes, como si se rodeara con una goma, y con margen
+function envuelve(m, w, h, r) {
+  const p = []; for (let y = 0; y < h; y++) { let a = -1, b = -1; for (let x = 0; x < w; x++) if (m[y * w + x] > .3) { if (a < 0) a = x; b = x; } if (a >= 0) p.push([a, y], [b, y]); } if (p.length < 6) return crece(m, w, h, r);
+  p.sort((a, b) => a[0] - b[0] || a[1] - b[1]); const giro = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), medio = q => { const c = []; for (const t of q) { while (c.length > 1 && giro(c.at(-2), c.at(-1), t) <= 0) c.pop(); c.push(t); } return c.slice(0, -1); }, H = [...medio(p), ...medio([...p].reverse())], o = Float32Array.from(m);
+  for (let y = 0; y < h; y++) { let a = w, b = -1; for (let i = 0; i < H.length; i++) { const [x0, y0] = H[i], [x1, y1] = H[(i + 1) % H.length]; if (Math.min(y0, y1) > y || Math.max(y0, y1) < y) continue; const x = y0 === y1 ? [x0, x1] : [x0 + (x1 - x0) * (y - y0) / (y1 - y0)]; for (const v of x) { a = Math.min(a, v); b = Math.max(b, v); } } for (let x = Math.ceil(a); x <= b; x++) o[y * w + x] = 1; }
+  return crece(o, w, h, r);
+}
+// Mira lo imaginado como lo miraría una persona: ¿ha salido algo raro ahí en medio? Si el modelo que separa objetos encuentra uno metido en el hueco, es que sobra. 0 = nada; 1 = seguro
+async function sobra(d, m, objetos) {
+  const den = lejania(Float32Array.from(m, v => 1 - v), 512, 512); let area = 0, rosa = 0; for (let i = 0; i < m.length; i++) if (m[i]) { area++; if (d[i * 4] > 190 && d[i * 4 + 1] < 110 && d[i * 4 + 2] > 190) rosa++; } if (!area) return 0; if (rosa > area * .01) return 1; // ha dejado hueco sin rellenar
+  const pts = repartidos(den.map(v => v > 7 ? 1 : 0), 512, 8).map(i => [i % 512, i / 512 | 0]); let peor = 0; const ver = [];
+  for (const { m: q, iou, w } of await objetos(d, pts)) for (let k = 0; k < iou.length; k++) { let t = 0, en = 0; const n = w * w, e = 512 / w; for (let i = 0; i < n; i++) if (q[k * n + i] > 0) { t++; if (m[((i / w | 0) * e + e / 2 | 0) * 512 + ((i % w) * e + e / 2 | 0)]) en++; }
+    const cu = en * e * e / area, v = t ? escalon(.72, .94, en / t) * escalon(.04, .12, cu) * escalon(.72, .9, iou[k]) : 0; if (v > peor) peor = v; if (v > .3) ver.push([+(en / t).toFixed(2), +cu.toFixed(2), +iou[k].toFixed(2)]); }
+  sobra.ver = ver.slice(0, 4); return peor;
+}
+async function rellena(f, W, H, M, w, h, P, rellenar, { tapar, orilla, cielo, gente, imaginar, objetos, otra }, notas) { // M: lo que se quita (w×h), P: persona, de la que no se copia
   let x0 = w, x1 = 0, y0 = h, y1 = 0, nM = 0; for (let i = 0; i < w * h; i++) if (M[i]) { nM++; const x = i % w, y = i / w | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } if (!nM) return null;
   const k = W / w, lado = Math.max(Math.max(x1 - x0, y1 - y0) * k * 2.1, Math.max(W, H) * .22, 256), L = Math.round(Math.min(lado, W)), A = Math.round(Math.min(lado, H)), X = Math.round(lim((x0 + x1 + 1) / 2 * k - L / 2, 0, W - L)), Y = Math.round(lim((y0 + y1 + 1) / 2 * k - A / 2, 0, H - A));
   const corte = (m, a, b) => estira(m, w, h, X / k, Y / k, L / k, A / k, a, b);
   // 2. la idea general
-  let m5 = Uint8Array.from(corte(M, 512, 512), v => v > .25 ? 1 : 0); const v5 = corte(P, 512, 512), r5 = leer(f, X, Y, L, A, 512, 512); let plano = liso(r5, m5, v5, cielo);
+  let m5 = Uint8Array.from(corte(M, 512, 512), v => v > .25 ? 1 : 0); const v5 = corte(P, 512, 512), r5 = leer(f, X, Y, L, A, 512, 512); let plano = liso(r5, m5, v5, cielo); if (plano && imaginar && (cielo ? liso.ver[0] < .9 : liso.ver[1] < .82)) plano = null; // cerca hay marcos o líneas que continuar: mejor la IA
   if (plano) { const G = crece(M, w, h, Math.max(w, h) * .016), l5 = lejania(m5, 512, 512), R5 = Math.max(w, h) * .016 * k / Math.max(L, A) * 512 + 3, linea = new Uint8Array(262144), otro = Uint8Array.from(plano.crudo, (v, i) => v && !m5[i] && l5[i] < R5 + 2 ? 1 : 0);
     for (const z of manchas(otro, 512, 512)) if (z.length > 10 && !z.some(i => l5[i] < 2.6)) for (const i of z) linea[i] = 1; const li = caja(Float32Array.from(linea), 512, 512, 2); // lo que no toca el hueco (el marco de una puerta) no es una sombra suya: se queda
     for (let i = 0; i < G.length; i++) if (G[i] && !M[i]) { const u = lim(((i % w + .5) * k - X) / L * 512 | 0, 0, 511), v = lim(((i / w | 0) + .5) * k - Y, 0, A - 1) / A * 512 | 0; if (P[i] > .9 || li[v * 512 + u] > .02) G[i] = 0; } const mg = Uint8Array.from(corte(G, 512, 512), v => v > .25 ? 1 : 0), pg = !cielo && liso(r5, mg, v5); if (pg) { M = G; m5 = mg; plano = pg; } }
-  const tapa = tapar ? m5.map((v, i) => v || v5[i] > .12 ? 1 : 0) : m5; let idea = plano ?? await rellenar(r5, tapa), nota = plano ? 0 : rareza(idea, m5, v5); if (!plano) viva(idea, m5, v5); const [ci, xi] = hoja(512, 512); notas?.push(plano ? 'liso' : +nota.toFixed(3), String(liso.ver)); if (globalThis.VERBORRAR) { const c5 = r5.slice(); for (let i = 0; i < 262144; i++) if (tapa[i]) for (let c = 0; c < 3; c++) c5[i * 4 + c] = idea[i * 4 + c]; rellena.ver = c5; notas.push(viva.ver); }
-  if (nota > .05) { const b = espejo(await rellenar(espejo(r5), espejo(tapa))), nb = rareza(b, m5, v5); notas?.push(+nb.toFixed(3)); if (nb < nota) idea = viva(b, m5, v5); }
+  const tapa0 = () => tapar ? m5.map((v, i) => v || v5[i] > .12 ? 1 : 0) : m5; let tapa = tapa0(), idea = plano, nota = 0, deIA = null;
+  if (!plano && imaginar) { // la IA continúa lo que hay alrededor; luego se mira el resultado y, si ha salido algo raro, se pide otra vez y se elige lo mejor
+    const M0 = M, m0 = m5, casos = [], caso = q => casos[q] ??= (() => { // el hueco, algo más ancho para que no asome ningún resto. Con la silueta de una persona la IA pondría a otra persona: entonces (q = 1) se redondea
+      const Q = q ? envuelve(M0, w, h, Math.max(w, h) * .02) : crece(M0, w, h, Math.max(w, h) * .009); for (let i = 0; i < Q.length; i++) if (!M0[i] && P[i] > (q ? .8 : .5)) Q[i] = 0;
+      const m = Uint8Array.from(corte(Q, 512, 512), v => v > .25 ? 1 : 0); return { M: Q, m5: m, hu: Uint8Array.from(crece(Float32Array.from(m), 512, 512, 3), v => v > .5 ? 1 : 0) };
+    })(); let mejor = 2;
+    for (let i = 0; i < 3 && mejor > .25; i++) { const g = caso(gente || i ? 1 : 0), { hu } = g, b = await imaginar(r5, hu, i, Math.max(L, A) > 640); if (!b) break; const en = encaja(leer(b, 0, 0, b.width, b.height, 512, 512), r5, hu), c = en.d, s = r5.slice(); en.hoja = b; en.caso = g; for (let j = 0; j < 262144; j++) if (hu[j]) for (let k = 0; k < 3; k++) s[j * 4 + k] = c[j * 4 + k]; const v = objetos ? await sobra(s, hu, objetos) : 0; notas?.push('ia ' + v.toFixed(2), JSON.stringify(sobra.ver)); if (v < mejor) { mejor = v; idea = c; deIA = en; } }
+    const hu = m5;
+    if (idea && mejor > .8) { const b = await rellenar(r5, tapa), s = r5.slice(); for (let j = 0; j < 262144; j++) if (hu[j]) for (let k = 0; k < 3; k++) s[j * 4 + k] = b[j * 4 + k]; const v = await sobra(s, hu, objetos); notas?.push('sin ia ' + v.toFixed(2)); if (v < mejor - .3) deIA = null; }
+    if (globalThis.VERBORRAR && idea) rellena.ver = idea;
+    if (deIA) { ({ M, m5 } = deIA.caso); const r = pega(f, X, Y, L, A, corte(suave(M, w, h, 1), L, A), m5, deIA, ruido); notas?.push(String(pega.ver)); return r; }
+    tapa = tapa0(); idea = null;
+  }
+  if (!idea) { idea = otra ? espejo(await rellenar(espejo(r5), espejo(tapa))) : await rellenar(r5, tapa); nota = rareza(idea, m5, v5); } if (!plano) viva(idea, m5, v5); const [ci, xi] = hoja(512, 512); notas?.push(plano ? 'liso' : +nota.toFixed(3), String(liso.ver)); if (globalThis.VERBORRAR) { rellena.caso = { r5: r5.slice(), m: Uint8Array.from(tapa) }; const c5 = r5.slice(); for (let i = 0; i < 262144; i++) if (tapa[i]) for (let c = 0; c < 3; c++) c5[i * 4 + c] = idea[i * 4 + c]; rellena.ver = c5; notas.push(viva.ver); }
+  if (nota > .05 && !otra) { const b = espejo(await rellenar(espejo(r5), espejo(tapa))), nb = rareza(b, m5, v5); notas?.push(+nb.toFixed(3)); if (nb < nota) idea = viva(b, m5, v5); }
   xi.putImageData(new ImageData(idea, 512, 512), 0, 0);
   // De menos a más detalle
   const cerca = crece(M, w, h, Math.max(w, h) * .014);
@@ -234,10 +281,11 @@ async function rellena(f, W, H, M, w, h, P, rellenar, { tapar, orilla, cielo }, 
     if (!plano) cose(ant, corte(P, ant.w, ant.h)); const { w: a, h: b, nn, E, gu } = ant, ex = L / a, ey = A / b, o = d.slice(), dif = [0, 1, 2].map(c => { if (ant.K) return estira(ant.K[c], a, b, 0, 0, a, b, L, A); const v = new Float32Array(a * b); for (let i = 0; i < v.length; i++) v[i] = gu[i * 3 + c] - E[i * 3 + c]; return estira(suave(v, a, b, plano ? 10 : 26), a, b, 0, 0, a, b, L, A); }); // el tono general lo pone la idea; el detalle, la foto
     let fia = null; if (!plano) { const e = new Float32Array(a * b); for (let c = 0; c < 3; c++) { const v = new Float32Array(a * b); for (let i = 0; i < v.length; i++) v[i] = gu[i * 3 + c] - E[i * 3 + c] - ant.K[c][i]; const f = suave(v, a, b, 2); for (let i = 0; i < e.length; i++) e[i] = Math.max(e[i], Math.abs(f[i])); } fia = estira(suave(e, a, b, 3).map(v => escalon(12, 26, v)), a, b, 0, 0, a, b, L, A); }
     const fo = new Float32Array(L * A * 3), hd = new Float32Array(L * A); // lo copiado, a tamaño completo
+    let grueso = null; if (plano) { const ok = corte(M, L, A).map(v => v < .02 ? 1 : 0), rr = Math.max(3, Math.round(Math.max(L, A) / 512 * 5)), de = suave(ok, L, A, rr); grueso = [0, 1, 2].map(c => { const v = new Float32Array(L * A); for (let i = 0; i < v.length; i++) v[i] = ok[i] ? o[i * 4 + c] : 0; const q = suave(v, L, A, rr); return q.map((t, i) => de[i] > .05 ? t / de[i] : id[i * 4 + c]); }); } // en una pared lisa solo se copia el grano: si se copiara también la claridad, se verían las costuras
     for (let y = 0, i = 0; y < A; y++) for (let x = 0; x < L; x++, i++) {
       const m = Math.min(1, al[i] * 2.2); if (m <= .003) continue; const u = lim((x + .5) / ex - .5, 0, a - 1), v = lim((y + .5) / ey - .5, 0, b - 1), x2 = Math.min(a - 2, u | 0), y2 = Math.min(b - 2, v | 0), fx = u - x2, fy = v - y2; let r = 0, g = 0, z = 0, p = 0;
-      for (let c = 0; c < 4; c++) { const qx = x2 + (c & 1), qy = y2 + (c >> 1), s = nn[qy * a + qx]; if (s < 0) continue; const pe = ((c & 1 ? fx : 1 - fx) * (c >> 1 ? fy : 1 - fy) + .01) ** 3, sx = lim(x + Math.round((s % a - qx) * ex), 0, L - 1), sy = lim(y + Math.round(((s / a | 0) - qy) * ey), 0, A - 1), j = (sy * L + sx) * 4; r += o[j] * pe; g += o[j + 1] * pe; z += o[j + 2] * pe; p += pe; }
-      const j = i * 4; if (!p) { r = id[j]; g = id[j + 1]; z = id[j + 2]; p = 1; } fo[i * 3] = r / p + dif[0][i]; fo[i * 3 + 1] = g / p + dif[1][i]; fo[i * 3 + 2] = z / p + dif[2][i]; hd[i] = m;
+      for (let c = 0; c < 4; c++) { const qx = x2 + (c & 1), qy = y2 + (c >> 1), s = nn[qy * a + qx]; if (s < 0) continue; const pe = ((c & 1 ? fx : 1 - fx) * (c >> 1 ? fy : 1 - fy) + .01) ** 3, sx = lim(x + Math.round((s % a - qx) * ex), 0, L - 1), sy = lim(y + Math.round(((s / a | 0) - qy) * ey), 0, A - 1), J = sy * L + sx, j = J * 4, G = grueso; r += (G ? o[j] - G[0][J] : o[j]) * pe; g += (G ? o[j + 1] - G[1][J] : o[j + 1]) * pe; z += (G ? o[j + 2] - G[2][J] : o[j + 2]) * pe; p += pe; }
+      const j = i * 4; if (grueso) { p ||= 1; for (let c = 0; c < 3; c++) fo[i * 3 + c] = id[j + c] + (c ? c > 1 ? z : g : r) / p; hd[i] = m; continue; } if (!p) { r = id[j]; g = id[j + 1]; z = id[j + 2]; p = 1; } fo[i * 3] = r / p + dif[0][i]; fo[i * 3 + 1] = g / p + dif[1][i]; fo[i * 3 + 2] = z / p + dif[2][i]; hd[i] = m;
     }
     let fino = null; if (fia) { const rr = Math.max(1, Math.round(Math.max(L, A) / 512 * .8)); fino = [0, 1, 2].map(c => { const v = new Float32Array(L * A); for (let i = 0; i < v.length; i++) v[i] = hd[i] > .003 ? fo[i * 3 + c] : o[i * 4 + c]; const q = suave(v, L, A, rr); return v.map((t, i) => t - q[i]); }); }
     for (let i = 0; i < hd.length; i++) { const m = hd[i]; if (m <= .003) continue; const f = fia ? fia[i] : 0; for (let c = 0; c < 3; c++) { const j = i * 4 + c, u = f > .001 ? fo[i * 3 + c] * (1 - f) + (id[j] + fino[c][i]) * f : fo[i * 3 + c]; d[j] += (u - d[j]) * m; } }
@@ -247,12 +295,50 @@ async function rellena(f, W, H, M, w, h, P, rellenar, { tapar, orilla, cielo }, 
     const o = leer(f, X, Y, L, A, L, A), g = leer(f, 0, 0, W, H, w, h), den = suave(P.map(v => v > .95 ? 1 : 0), w, h, 3), de = corte(den, L, A), pe = corte(P, L, A), F = [0, 1, 2].map(c => corte(suave(P.map((v, i) => v > .95 ? g[i * 4 + c] : 0), w, h, 3), L, A));
     for (let i = 0; i < pe.length; i++) { const p = pe[i], m = Math.min(1, al[i] * 2.2); if (p < .02 || m < .01) continue; const q = escalon(.25, .85, p), t = escalon(.8, .97, p); for (let c = 0; c < 3; c++) { const j = i * 4 + c, dentro = de[i] > .02 ? F[c][i] / de[i] * (1 - t) + o[j] * t : o[j]; d[j] += (dentro - d[j]) * q; } }
   }
-  return { x: X, y: Y, w: L, h: A, d };
+  let raro = 0; if (!plano && objetos) { const [z, q] = hoja(L, A); q.putImageData(new ImageData(d, L, A), 0, 0); raro = await sobra(leer(z, 0, 0, L, A, 512, 512), m5, objetos); notas?.push('repaso ' + raro.toFixed(2)); }
+  return { x: X, y: Y, w: L, h: A, d, raro };
+}
+
+/* ---------- cables y ramas que se han quedado a medias en el cielo ---------- */
+// Busca puntas sueltas donde se ha borrado y las sigue hasta donde se agarran (un poste, otro cable, el borde de la foto)
+const extremo = (a, w, h, r, f) => { const q = new Float32Array(a.length), o = new Float32Array(a.length); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = a[y * w + x]; for (let i = Math.max(0, x - r); i <= Math.min(w - 1, x + r); i++) v = f(v, a[y * w + i]); q[y * w + x] = v; } for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = q[y * w + x]; for (let i = Math.max(0, y - r); i <= Math.min(h - 1, y + r); i++) v = f(v, q[i * w + x]); o[y * w + x] = v; } return o; };
+export function cabos(d, M, w, h, S = M) {
+  const n = w * h, L = new Float32Array(n); for (let i = 0; i < n; i++) L[i] = Math.log2(4 + .2126 * d[i * 4] + .7152 * d[i * 4 + 1] + .0722 * d[i * 4 + 2]) * 2.2;
+  const F = extremo(extremo(extremo(L, w, h, 4, Math.max), w, h, 11, Math.min), w, h, 7, Math.max), cerca = crece(M, w, h, Math.max(w, h) * .016), v = []; for (let i = 0; i < n; i += 3) if (cerca[i] > .5) v.push(F[i]); if (v.length < 20) return null; v.sort((a, b) => a - b); const cielo = v[v.length >> 1];
+  const T = new Uint8Array(n); for (let i = 0; i < n; i++) { const v = Math.abs(F[i] - cielo) < 1.1 ? F[i] - L[i] : 0; T[i] = v > .14 ? 2 : v > .055 ? 1 : 0; } // lo fino y oscuro que hay sobre el cielo
+  const aro = []; for (let a = 0; a < 32; a++) { const x = Math.round(5 * Math.cos(a * Math.PI / 16)), y = Math.round(5 * Math.sin(a * Math.PI / 16)); if (!aro.length || aro.at(-1)[0] !== x || aro.at(-1)[1] !== y) aro.push([x, y]); }
+  const fuera = new Float32Array(n), tope = Math.max(w, h) * .45, lleno = suave(L.map((v, i) => Math.abs(F[i] - cielo) >= 1.1 || F[i] - v > .3 ? 1 : 0), w, h, 6), claro = suave(L.map((v, i) => v - F[i] > .4 ? 1 : 0), w, h, 4), puntas = []; let total = 0;
+  for (let y = 6; y < h - 6; y++) for (let x = 6; x < w - 6; x++) {
+    const p = y * w + x; if (T[p] < 2 || cerca[p] < .5 || fuera[p] || lleno[p] > .3) continue; let k = 0, z = aro.map(([a, b]) => T[(y + b) * w + x + a] || T[(y + b) * w + x + a + (a ? 0 : 1)]); for (let i = 0; i < z.length; i++) if (z[i] && !z[(i + z.length - 1) % z.length]) k++; if (k > 1 || z.every(q => q)) continue; // por aquí pasa de largo: no es una punta
+    let frente = [p], fin = p; const visto = new Set(frente), camino = [p]; let paso = 0, corta = 0;
+    while (frente.length && paso++ < tope) { const s = []; for (const i of frente) { const X = i % w, Y = i / w | 0; for (let b = -1; b < 2; b++) for (let a = -1; a < 2; a++) { const u = X + a, t = Y + b, j = t * w + u; if (u < 0 || t < 0 || u >= w || t >= h || !T[j] || visto.has(j)) continue; visto.add(j); s.push(j); } }
+      if (paso > 7 && s.length) { const xs = s.map(i => i % w), ys = s.map(i => i / w | 0); if (lleno[s[0]] > .3) { corta = 1; break; } if (claro[s[0]] > .02 || Math.max(...xs) - Math.min(...xs) > 7 || Math.max(...ys) - Math.min(...ys) > 7) { corta = 2; break; } } camino.push(...s); if (s.length && paso <= 12) fin = s[0]; frente = s; }
+    const c = corta ? camino.slice(0, -8) : camino; for (const i of c) fuera[i] = 1; const dx = fin % w - x, dy = (fin / w | 0) - y, r = Math.hypot(dx, dy); puntas.push({ x, y, dx: dx / (r || 1), dy: dy / (r || 1), c, larga: r > 6, sigue: lleno[p] > .12 || corta > 1 || paso >= Math.max(w, h) * .16 });
+  }
+  // dos puntas que se miran a los dos lados de lo borrado son el mismo cable, que pasaba por detrás: se vuelve a unir. Si va a lo largo de lo pintado, es el que se quería quitar
+  let mx = 0, my = 0, m = 0, a = 0, b = 0, e = 0; for (let i = 0; i < n; i++) if (S[i]) { mx += i % w; my += i / w | 0; m++; } mx /= m; my /= m; for (let i = 0; i < n; i++) if (S[i]) { const x = i % w - mx, y = (i / w | 0) - my; a += x * x; b += y * y; e += x * y; } const g = Math.atan2(2 * e, a - b) / 2, r = Math.hypot(a - b, 2 * e), alargada = Math.sqrt((a + b + r) / Math.max(1e-6, a + b - r)) > 2.5, pares = [];
+  for (let i = 0; i < puntas.length; i++) for (let j = i + 1; j < puntas.length; j++) { const p = puntas[i], q = puntas[j], X = q.x - p.x, Y = q.y - p.y, D = Math.hypot(X, Y); if (!p.larga || !q.larga || D < 3 || D > Math.max(w, h) * .3) continue; const u = X / D, v = Y / D, c1 = -(p.dx * u + p.dy * v), c2 = q.dx * u + q.dy * v; if (Math.min(c1, c2) < .93 || (alargada && Math.abs(u * Math.cos(g) + v * Math.sin(g)) > .85)) continue; pares.push([c1 + c2 - D / Math.max(w, h), p, q]); }
+  pares.sort((a, b) => b[0] - a[0]); const une = []; for (const [, p, q] of pares) if (!p.par && !q.par) { p.par = q.par = 1; une.push([p, q]); }
+  const E = new Float32Array(n); for (const p of puntas) if (!p.par && !p.sigue) for (const i of p.c) if (!E[i] && claro[i] < .02) { E[i] = 1; total++; }
+  return total > 5 || une.length ? { n: total, une, m: total > 5 ? crece(E, w, h, Math.max(2, Math.max(w, h) * .004)).map(v => v > .3 ? 1 : 0) : null } : null;
+}
+// Continúa un cable de una punta a la otra con su mismo grosor y color, tomados de los trozos que siguen en la foto
+function puente(x, W, H, k, [p, q]) {
+  const R = Math.ceil(5 * k), X0 = Math.max(0, Math.floor(Math.min(p.x, q.x) * k - 22 * k)), Y0 = Math.max(0, Math.floor(Math.min(p.y, q.y) * k - 22 * k)), X1 = Math.min(W, Math.ceil(Math.max(p.x, q.x) * k + 22 * k)), Y1 = Math.min(H, Math.ceil(Math.max(p.y, q.y) * k + 22 * k)), L = X1 - X0, A = Y1 - Y0, im = x.getImageData(X0, Y0, L, A), d = im.data;
+  const en = (u, v, c) => d[(Math.max(0, Math.min(A - 1, Math.round(v))) * L + Math.max(0, Math.min(L - 1, Math.round(u)))) * 4 + c], corteDe = (u, v, nx, ny) => { const o = []; for (let i = -R; i <= R; i++) o.push([0, 1, 2].map(c => en(u + nx * i, v + ny * i, c))); return o; }, luz = c => c[0] * .3 + c[1] * .6 + c[2] * .1;
+  const centro = (u, v, nx, ny) => { const o = corteDe(u, v, nx, ny).map(luz), f = Math.max(...o); let s = 0, t = 0; o.forEach((l, i) => { const g = Math.max(0, f - l - 25) ** 2; s += g * (i - R); t += g; }); const m = t ? s / t : 0; return [u + nx * m, v + ny * m]; };
+  const lado = t => { const ux = t.dx, uy = t.dy, nx = -uy, ny = ux, bx = (t.x + .5) * k - X0, by = (t.y + .5) * k - Y0, a = centro(bx + ux * 5 * k, by + uy * 5 * k, nx, ny), b = centro(bx + ux * 11 * k, by + uy * 11 * k, nx, ny), r = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, dx = (b[0] - a[0]) / r, dy = (b[1] - a[1]) / r, pe = Array.from({ length: 2 * R + 1 }, () => [0, 0, 0]), N = Math.ceil(5 * k); for (let i = 0; i < N; i++) corteDe(a[0] + dx * i, a[1] + dy * i, -dy, dx).forEach((c, j) => c.forEach((v, z) => pe[j][z] += v / N)); const fo = [0, 1, 2].map(c => (pe[0][c] + pe[1][c] + pe.at(-1)[c] + pe.at(-2)[c]) / 4); return { a, dx, dy, pe, fo }; };
+  const P = lado(p), Q = lado(q), D = Math.hypot(Q.a[0] - P.a[0], Q.a[1] - P.a[1]), N = Math.ceil(D * 2), cerca = new Float32Array(L * A).fill(1e9), T = new Float32Array(L * A), U = new Float32Array(L * A);
+  for (let i = 0; i <= N; i++) { const t = i / N, t2 = t * t, t3 = t2 * t, h0 = 2 * t3 - 3 * t2 + 1, h1 = t3 - 2 * t2 + t, h2 = 3 * t2 - 2 * t3, h3 = t3 - t2, X = h0 * P.a[0] - h1 * D * P.dx + h2 * Q.a[0] + h3 * D * Q.dx, Y = h0 * P.a[1] - h1 * D * P.dy + h2 * Q.a[1] + h3 * D * Q.dy, g1 = 6 * t2 - 6 * t, g2 = 3 * t2 - 4 * t + 1, g3 = 3 * t2 - 2 * t, a = g1 * (P.a[0] - Q.a[0]) - g2 * D * P.dx + g3 * D * Q.dx, b = g1 * (P.a[1] - Q.a[1]) - g2 * D * P.dy + g3 * D * Q.dy, r = Math.hypot(a, b) || 1;
+    for (let y = Math.max(0, Math.floor(Y - R)); y <= Math.min(A - 1, Y + R); y++) for (let x = Math.max(0, Math.floor(X - R)); x <= Math.min(L - 1, X + R); x++) { const e = Math.hypot(x - X, y - Y), j = y * L + x; if (e < cerca[j]) { cerca[j] = e; T[j] = t; U[j] = ((x - X) * -b + (y - Y) * a) / r; } } }
+  for (let j = 0; j < cerca.length; j++) { if (cerca[j] >= R - 1) continue; const t = T[j], u = U[j], de = (l, u, c) => { const v = Math.max(0, Math.min(2 * R - 1e-3, u + R)), i = v | 0; return l.pe[i][c] + (l.pe[i + 1][c] - l.pe[i][c]) * (v - i); }, no = [0, 1, 2].map(c => de(P, -u, c) * (1 - t) + de(Q, u, c) * t), f = [0, 1, 2].map(c => P.fo[c] * (1 - t) + Q.fo[c] * t); if (luz(f) - luz(no) < 5) continue; for (let c = 0; c < 3; c++) d[j * 4 + c] = Math.min(d[j * 4 + c], no[c]); }
+  return { x: X0, y: Y0, w: L, h: A, d };
 }
 
 /* ---------- todo junto ---------- */
-// foto: lienzo o imagen; trazos {d,w,h}: lo pintado; persona {masc,W,H,hay}; elegir(puntos) y rellenar(rgba,mascara): los dos modelos
-export async function quitar({ foto, trazos, persona, elegir, rellenar, verlo }) {
+// foto: lienzo o imagen; trazos {d,w,h}: lo pintado; persona {masc,W,H,hay}; elegir(puntos) y rellenar(rgba,mascara): los dos modelos del móvil
+// imaginar(rgba,mascara,intento): la IA, si se puede (si no, devuelve null); objetos(rgba,puntos): qué objeto hay en cada punto, para revisar el resultado
+export async function quitar({ foto, trazos, persona, elegir, rellenar, imaginar, objetos, verlo }) {
   quitar.verlo = verlo;
   const W = foto.width, H = foto.height, e = Math.min(1, 640 / Math.max(W, H)), w = Math.round(W * e), h = Math.round(H * e), n = w * h, [c, x] = hoja(W, H), T = [], info = []; x.drawImage(foto, 0, 0);
   const P = persona?.hay ? estira(Float32Array.from(persona.masc, v => v / 255), persona.W, persona.H, 0, 0, persona.W, persona.H, w, h) : new Float32Array(n), S0 = estira(Float32Array.from(trazos.d), trazos.w, trazos.h, 0, 0, trazos.w, trazos.h, w, h).map(v => v > .4 ? 1 : 0);
@@ -265,7 +351,10 @@ export async function quitar({ foto, trazos, persona, elegir, rellenar, verlo })
     if (O) { const { C } = centro(S, w, h, .35); M = M.map((v, i) => v || C[i] ? 1 : 0); if (!O.enCielo) M = sombra(M, Lo, P, S, w, h); M = crece(M, w, h, Math.max(2, Math.max(w, h) * .008)); if (!O.enCielo) M = restos(M, g, esPersona ? new Float32Array(n) : P, w, h); } M = crece(M, w, h, O ? Math.max(1.5, Math.max(w, h) * .003) : 1.5);
     if (!esPersona) for (let i = 0; i < n; i++) if (P[i] > .9) M[i] = 0; // el dedo rozó a la persona, pero no la quería borrar
     const rar = []; globalThis.VERBORRAR = quitar.verlo; let en = 0, al = 0; { const l = lejania(M, w, h); for (let i = 0; i < n; i++) if (l[i] > 0 && l[i] < 6) { al++; if (P[i] > .6) en++; } } const detalle = en > al * .8; // unas letras de la camiseta o una mancha: se copia de la propia ropa, no del fondo
-    pon(await rellena(c, W, H, M, w, h, detalle ? P.map(v => 1 - v) : P, rellenar, { tapar: !detalle, orilla: !esPersona && !detalle, cielo: O ? O.enCielo : enC > nS * .5 }, rar)); info.push([t1, performance.now() - t0, ...rar].map(v => v > 2 ? Math.round(v) : v));
+    const Pd = detalle ? P.map(v => 1 - v) : P, op = { tapar: !detalle, orilla: !esPersona && !detalle, cielo: O ? O.enCielo : enC > nS * .5, gente: esPersona, imaginar, objetos }; let r = await rellena(c, W, H, M, w, h, Pd, rellenar, op, rar);
+    if (r?.raro > .4) { const b = await rellena(c, W, H, M, w, h, Pd, rellenar, { ...op, imaginar: null, otra: true }, rar); if (b && b.raro < r.raro) r = b; } // al mirarlo, había algo raro: se hace de otra manera y se queda la mejor
+    pon(r); if (op.cielo) { const E = cabos(leer(c, 0, 0, W, H, w, h), M, w, h, S); if (E?.m) { pon(await rellena(c, W, H, E.m, w, h, P, rellenar, { ...op, imaginar: null, objetos: null }, rar)); for (let i = 0; i < n; i++) if (E.m[i]) M[i] = 1; } for (const t of E?.une ?? []) pon(puente(x, W, H, W / w, t)); }
+    info.push([t1, performance.now() - t0, ...rar].map(v => v > 2 ? Math.round(v) : v));
   }
-  return { T, info, idea: rellena.ver };
+  return { T, info, idea: rellena.ver, caso: rellena.caso };
 }

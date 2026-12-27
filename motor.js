@@ -15,22 +15,33 @@ precision highp float; precision highp sampler2D; in vec2 v; out vec4 o;
 float luma(vec3 c){ return dot(c,vec3(.2126,.7152,.0722)); }
 `;
 // v.y=0 es la primera fila de la foto en todas las texturas intermedias; solo la última pasada voltea.
-const LUZ = CAB + `
-uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara,uOjos[8]; uniform vec3 uBri; uniform float uAmb,uGrano,uDuro; uniform sampler2D uRuidoT;
-const float E=.0035;
-vec4 bic(sampler2D t,vec2 p){ // ampliación suave
+const BIC = `vec4 bic(sampler2D t,vec2 p){ // ampliación suave
   vec2 s=vec2(textureSize(t,0)),q=p*s-.5,f=fract(q); q-=f;
   vec2 w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w12=w1+w2;
   vec2 a=(q-.5)/s,b=(q+.5+w2/w12)/s,c=(q+2.5)/s;
   return (texture(t,vec2(b.x,a.y))*w12.x*w0.y+texture(t,vec2(a.x,b.y))*w0.x*w12.y+texture(t,b)*w12.x*w12.y+texture(t,vec2(c.x,b.y))*w3.x*w12.y+texture(t,vec2(b.x,c.y))*w12.x*w3.y)
     /(w12.x*w0.y+w0.x*w12.y+w12.x*w12.y+w3.x*w12.y+w12.x*w3.y);
 }
-void main(){
-  vec3 c=texture(uFoto,v).rgb; vec2 k=(v-uCaja.xy)/uCaja.zw;
-  if(uCaja.z>0.&&all(greaterThan(k,vec2(0)))&&all(lessThan(k,vec2(1)))){ // retoque de la cara: granitos, arrugas, tono, ojos y dientes
+`, CARA = `  if(uCaja.z>0.&&all(greaterThan(k,vec2(0)))&&all(lessThan(k,vec2(1)))){ // retoque de la cara: granitos, arrugas, tono, ojos y dientes
     vec4 f=(texture(uFino,k)-.49804)*2.008; f*=abs(f)*2.; vec3 u=(texture(uVivo,k).rgb-.49804)*2.008; u*=abs(u)*2.;
     vec3 z=f.rgb*(1.-(1.-uCara.x)*(1.-uCara.x))+f.a*vec3(.88,1.05,1.16)*uCara.y+texture(uTono,k).rgb*uCara.z+u*uCara.w; c=max((c+.012)*exp2(clamp(z,-2.2,2.2))-.012,0.); }
-  o=vec4(c,1); if(uFuerza<=0.) return;
+`;
+// La foto ya iluminada por la IA y unida a la original (fundir.js): entera, sin siluetas. Encima, el detalle más fino de la original donde encaja
+const LUZIA = CAB + `
+uniform sampler2D uFoto,uFus,uFob,uFino,uVivo,uTono,uRuidoT; uniform vec4 uCaja,uCara; uniform float uFuerza,uAsp,uGrano; const float E=.004;
+${BIC}void main(){
+  vec3 fo=texture(uFoto,v).rgb,c=fo; vec2 k=(v-uCaja.xy)/uCaja.zw;
+${CARA}  vec4 f=bic(uFus,v); vec3 z=clamp(log2((fo+E)/(max(bic(uFob,v).rgb,0.)+E)),-1.4,1.4),g=max((max(f.rgb,0.)+E)*exp2(clamp(f.a,0.,1.)*z)-E,0.);
+  g=max((g+E)*(c+.012)/(fo+.012)-E,0.); // el retoque de la cara, también con esta luz
+  vec2 q=v*vec2(1.,1./uAsp)*min(1.,uAsp)*3.1; vec3 a=texture(uRuidoT,q).rgb-.498,b=texture(uRuidoT,q*.23+.37).rgb-.498,r=vec3(a.r*.8+a.g*.2)+(a-a.g)*.2+(b-b.g)*.2; g=max(g+uGrano*6.*r*sqrt(1.1e-4*g+3e-7),0.); // un mismo grano en toda la foto
+  o=vec4(max((c+E)*exp2(uFuerza*log2((g+E)/(c+E)))-E,0.),1);
+}`;
+const LUZ = CAB + `
+uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara,uOjos[8]; uniform vec3 uBri; uniform float uAmb,uGrano,uDuro; uniform sampler2D uRuidoT;
+const float E=.0035;
+${BIC}void main(){
+  vec3 c=texture(uFoto,v).rgb; vec2 k=(v-uCaja.xy)/uCaja.zw;
+${CARA}  o=vec4(c,1); if(uFuerza<=0.) return;
   float M=texture(uMasc,v).r,m=smoothstep(.15,.98,M),q=smoothstep(.3,1.,M);
   vec3 F=texture(uF,v).rgb,B=texture(uB,v).rgb,r=c-m*F-(1.-m)*B,fg=max(F+q*r,0.),bg=max(B+(1.-m)*r,0.);
   vec4 P=texture(uPer,v),D=bic(uFon,v);
@@ -212,7 +223,7 @@ export function crearMotor(canvas) {
     const u = {}, n = gl.getProgramParameter(P, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(P, i); u[a.name] = { l: gl.getUniformLocation(P, a.name), t: a.type }; }
     return { P, u };
   };
-  const pLuz = programa(LUZ), pRedu = programa(REDU), pDes = programa(DESEN), pCam = programa(CAM), pGuia = programa(GUIA); let pDig = null; const digitales = () => pDig ??= { sen: programa(SENSOR), j: [0, 1, 2, 3].map(k => programa(JPEG(k))), fin: programa(FIN) };
+  const pLuz = programa(LUZ), pIA = programa(LUZIA), pRedu = programa(REDU), pDes = programa(DESEN), pCam = programa(CAM), pGuia = programa(GUIA); let pDig = null; const digitales = () => pDig ??= { sen: programa(SENSOR), j: [0, 1, 2, 3].map(k => programa(JPEG(k))), fin: programa(FIN) };
   const T = {}; // texturas por nombre
   const nueva = (n, min = gl.LINEAR, wrap = gl.CLAMP_TO_EDGE) => { const t = T[n] ??= gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); for (const [k, x] of [[gl.TEXTURE_WRAP_S, wrap], [gl.TEXTURE_WRAP_T, wrap], [gl.TEXTURE_MIN_FILTER, min], [gl.TEXTURE_MAG_FILTER, gl.LINEAR]]) gl.texParameteri(gl.TEXTURE_2D, k, x); return t; };
   const datos = (n, w, h, d) => { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, d instanceof Uint16Array ? gl.HALF_FLOAT : gl.FLOAT, d); };
@@ -233,12 +244,13 @@ export function crearMotor(canvas) {
   };
   const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
   nueva('ruido', gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruidoTex()); gl.generateMipmap(gl.TEXTURE_2D);
-  const CAPAS = ['per', 'fon', 'F', 'B', 'loc', 'so', 'fo', 'sn']; const ojos = new Float32Array(32); let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], velo = [1, 1, 1], veloH = velo, hor = 1, prop = 1, ultCurva; uno('ia', [0, 0, 0, 1]); uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
+  const CAPAS = ['per', 'fon', 'F', 'B', 'loc', 'so', 'fo', 'sn']; const ojos = new Float32Array(32); let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], velo = [1, 1, 1], veloH = velo, hor = 1, prop = 1, ultCurva; for (const n of ['ia', 'fus', 'fob']) uno(n, [0, 0, 0, 1]); let conIA = 0; uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
   const m = {
     maximo: Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 3072),
     foto(c) { nueva('foto', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); prop = c.width / c.height; },
     masc(a) { nueva('masc'); if (a) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, a.W, a.H, 0, gl.RED, gl.UNSIGNED_BYTE, a.masc); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array(1)); },
     luz(l, img) { // cuánta luz cambia en cada punto (luces.js) + el cielo nuevo, si lo hay
+      conIA = l?.fus ? 1 : 0; for (const n of ['fus', 'fob']) if (l?.[n]) { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, l.w, l.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, l[n]); } else uno(n, [0, 0, 0, 1]);
       hayLuz = !!l; hayCielo = l?.hayCielo ? img ? 1 : 2 : 0; if (!l) { for (const n of CAPAS) uno(n, [0, 0, 0, 0]); return; }
       for (const n of CAPAS) if (l[n]?.length > 4) datos(n, l.w, l.h, l[n]); else uno(n, l[n] ?? [0, 0, 0, 0]); ml = l.ml; ojos.fill(0); (l.ojos ?? []).forEach((q, i) => ojos.set([q.x, q.y, q.r, q.w ?? 1], i * 4)); gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
       velo = l.velo ?? [1, 1, 1]; veloH = l.veloH ?? velo; hor = l.horizonte ?? 1; if (!img) return uno('ia', [0, 0, 0, 1]);
@@ -250,7 +262,7 @@ export function crearMotor(canvas) {
     pintar(e, w, h) {
       const c = { ...CAMARA0, ...e.camara }, mk = e.camara?.marco && e.fuerza > 0 ? e.camara.marco : [0, 0, 0, 0], W = Math.round(w / (1 - mk[0] - mk[2])), H = Math.round(h / (1 - mk[1] - mk[3]));
       gl.disable(gl.BLEND);
-      destino('esc', w, h, true); usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uAmb: e.luz?.ambiente ?? 0, uBri: e.luz?.brilloPiel ?? [0, 0, 0], 'uOjos[0]': ojos, uGrano: e.luz?.grano ?? 0, uDuro: e.luz?.duro ?? 0, uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uRuidoT: 'ruido', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
+      destino('esc', w, h, true); if (conIA) usar(pIA, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uFuerza: e.luz?.fuerza ?? 1, uAsp: w / h, uGrano: e.luz?.grano ?? 0 }, { uFoto: 'foto', uFus: 'fus', uFob: 'fob', uFino: 'fino', uVivo: 'vivo', uTono: 'tono', uRuidoT: 'ruido' }); else usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uAmb: e.luz?.ambiente ?? 0, uBri: e.luz?.brilloPiel ?? [0, 0, 0], 'uOjos[0]': ojos, uGrano: e.luz?.grano ?? 0, uDuro: e.luz?.duro ?? 0, uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uRuidoT: 'ruido', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.esc); gl.generateMipmap(gl.TEXTURE_2D);
       const s = 448 / Math.max(w, h), a = Math.max(8, Math.round(w * s)), b = Math.max(8, Math.round(h * s));
       destino('red', a, b); usar(pRedu, { uUmbral: 0 }, { uT: 'esc' }); tri();

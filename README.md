@@ -4,17 +4,19 @@ Web para retocar fotos desde el móvil, pensada para que la use cualquiera: camb
 
 ## Cómo funciona
 
-- **Luz.** Se calcula dentro del móvil, sin servidor y sin límite de usos. Un modelo estima a qué distancia está cada punto de la foto; con eso se sabe hacia dónde mira cada superficie y cuánta luz le llegaría de una vela, un flash o el sol. La foto original solo se aclara, se oscurece y se tiñe: la persona nunca se redibuja.
-- **Flash.** Imita el de un móvil: una luz blanca y pequeña junto a la cámara. Primero separa piel, pelo y cada tela y les quita la luz que traían (el sol de lado, los pliegues en sombra); después las ilumina de frente, igual que al fondo: cae con el cuadrado de la distancia (los metros salen del tamaño de la cara), se apaga hacia los bordes del cuerpo, brilla en la piel y alcanza lo que está cerca, como una barandilla. Toda la foto comparte el ruido, el contraste y la pérdida de detalle de un móvil de noche.
-- **Cielo.** El móvil busca el cielo punto a punto (entre cables, ramas y pelo) y solo ahí pone el nuevo; lo demás recibe la luz de ese cielo.
+- **Luz.** Hay dos caminos y la app elige sola:
+  1. **Con inteligencia artificial** (si el enlace lleva una clave y la persona ha dado permiso). Una copia reducida de la foto (de 1120 puntos como mucho) va a un Worker de Cloudflare con FLUX.2 klein, que imagina la misma foto con otra luz. De ahí solo se toma la luz: `fundir.js` la une, por capas de más gruesa a más fina, con el detalle de la foto original. No hay recortes ni siluetas. En las caras pequeñas, que la IA siempre redibuja, el detalle es siempre el de la foto. Después el resultado se puntúa (por ejemplo, si han aparecido unas gafas); si sale mal, se pide otro.
+  2. **Dentro del móvil**, sin servidor y sin límite. Un modelo estima a qué distancia está cada punto y con eso se calcula cuánta luz le llega. Se usa si no hay clave, permiso, internet o cupo gratuito. Nunca se bloquea.
+- **Cielo.** Sin inteligencia artificial, el móvil busca el cielo punto a punto (entre cables, ramas y pelo) y solo ahí pone el nuevo; lo demás recibe la luz de ese cielo.
 - **Cara.** Detecta cada cara y separa la piel en capas: el poro no se toca; granitos, arrugas y tono se corrigen aparte. No cambia la forma ni borra los lunares marcados.
-- **Borrar.** Entiende qué se ha señalado: si son nubes, calcula el cielo limpio; si es un objeto o una persona, lo reconoce entero aunque el trazo no lo cubra. El hueco se rellena copiando trozos de la propia foto a tamaño completo, así que conserva la nitidez y el grano.
-- **Cámara, Cara, Calidad, Borrar y Ajustes.** Todo dentro del móvil; la foto no sale de él.
+- **Borrar.** Entiende qué se ha señalado: si son nubes, calcula el cielo limpio; si es un objeto o una persona, lo reconoce entero aunque el trazo no lo cubra. Con inteligencia artificial, se imagina lo que hay detrás y se ajusta a la foto (posición, tono, nitidez y grano). Sin ella, el hueco se rellena copiando trozos de la propia foto. Al terminar, la app mira el resultado: si ve un objeto donde no debería haber nada, lo repite.
+- **Cámara, Cara, Calidad y Ajustes.** Todo dentro del móvil; la foto no sale de él.
 - Cada modelo se descarga la primera vez que hace falta; después funciona sin internet.
 
 ## Archivos
 
 - `index.html`, `estilo.css`, `app.js`: pantalla y botones.
+- `nube.js`: pide la imagen al Worker. `fundir.js`: une su luz con el detalle de la foto.
 - `luces.js`: las luces y sus ajustes. `local.js`: calcula cómo cae cada luz sobre la foto. `luz.js`: busca el cielo. `cielos/`: los cielos nuevos.
 - `camaras.js`: las cámaras (las de los 2000 pasan por un sensor pequeño y un JPEG de verdad). `acabados.js`: las cámaras profesionales de «Calidad». `cara.js`: el retoque de cara. `motor.js`: dibuja todo (WebGL2).
 - `nitidez.js`: mejora de calidad (Real-ESRGAN en la gráfica del móvil).
