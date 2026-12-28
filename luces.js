@@ -85,7 +85,7 @@ async function pedirLuz(base, id, lugar, semilla, clave, grande) {
 export async function luzIA(base, L, lugar, version, clave, pedir) {
   let mejor = null;
   for (let i = 0; i < 3; i++) {
-    let r; try { r = await pedirLuz(base, L.id, lugar, version * 10 + i, clave, GRANDES.includes(L.id) !== (i === 1)); } catch (e) { if (mejor) break; throw e; }
+    let r; try { r = await pedirLuz(base, L.id, lugar, version * 10 + i, clave, GRANDES.includes(L.id) !== (i === 1)); } catch (e) { if (mejor) break; if (e.tipo === 'ia' && !i) continue; throw e; } // el filtro de Cloudflare rechaza a veces una foto normal: con otro tamaño suele pasar
     const { w, h } = r, O = dato(lienzo(base, w, h)), A = dato(lienzo(r.img, w, h)), ojos = await createImageBitmap(lienzo(base, w, h)); r.img.close();
     const u = await pedir('fundir', { O, A, w, h, bitmap: ojos, flash: L.id === 'flash' }, [A.buffer, ojos]); u.capa = { fus: u.fus, fob: new Uint8Array(O.buffer), w, h, ml: 0 };
     if (!mejor || u.nota > mejor.nota) mejor = u; if (mejor.nota > .55) break;

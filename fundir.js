@@ -29,16 +29,16 @@ function relieve(L, w, h) { // contraste local normalizado: solo formas, sin luz
   return d;
 }
 function alinear(Ra, Ro, w, h) { // desplazamientos pequeños entre la foto de la IA y la original
-  const P = 8, R = 9, S = 7, gw = Math.ceil(w / P) + 1, gh = Math.ceil(h / P) + 1, fx = new Float32Array(gw * gh), fy = new Float32Array(gw * gh), cf = new Float32Array(gw * gh);
+  const P = 8, R = 9, gw = Math.ceil(w / P) + 1, gh = Math.ceil(h / P) + 1, fx = new Float32Array(gw * gh), fy = new Float32Array(gw * gh), cf = new Float32Array(gw * gh);
   for (let g = 0; g < gh; g++) for (let c = 0; c < gw; c++) {
     const X = Math.min(w - 1, c * P), Y = Math.min(h - 1, g * P); let mejor = -1e9, bx = 0, by = 0, cero = 0;
-    for (let dy = -S; dy <= S; dy++) for (let dx = -S; dx <= S; dx++) {
-      let s = 0, n = 0;
-      for (let j = -R; j <= R; j += 2) { const yo = Y + j, ya = yo + dy; if (yo < 0 || yo >= h || ya < 0 || ya >= h) continue;
-        for (let i = -R; i <= R; i += 2) { const xo = X + i, xa = xo + dx; if (xo < 0 || xo >= w || xa < 0 || xa >= w) continue; s += Ro[yo * w + xo] * Ra[ya * w + xa]; n++; } }
-      s = s / (n || 1) - .004 * (dx * dx + dy * dy); if (!dx && !dy) cero = s;
-      if (s > mejor) { mejor = s; bx = dx; by = dy; }
-    }
+    const prueba = (dx, dy) => {
+      let s = 0, n = 0; const i0 = Math.max(-R, -X, -X - dx), i1 = Math.min(R, w - 1 - X, w - 1 - X - dx);
+      for (let j = -R; j <= R; j += 2) { const yo = Y + j, ya = yo + dy; if (yo < 0 || yo >= h || ya < 0 || ya >= h) continue; const fo = yo * w + X, fa = ya * w + X + dx; for (let i = i0; i <= i1; i += 2) { s += Ro[fo + i] * Ra[fa + i]; n++; } }
+      s = s / (n || 1) - .004 * (dx * dx + dy * dy); if (!dx && !dy) cero = s; if (s > mejor) { mejor = s; bx = dx; by = dy; }
+    };
+    for (let dy = -6; dy <= 6; dy += 2) for (let dx = -6; dx <= 6; dx += 2) prueba(dx, dy); // primero a saltos, y luego alrededor del mejor
+    { const x = bx, y = by; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) prueba(x + dx, y + dy); }
     const i = g * gw + c; if (mejor > .3 && mejor > cero + .02) { fx[i] = bx; fy[i] = by; } cf[i] = Math.max(0, mejor);
   }
   const mx = suave(mediana(fx, gw, gh, 2, -8, 8), gw, gh, 1), my = suave(mediana(fy, gw, gh, 2, -8, 8), gw, gh, 1);
@@ -49,6 +49,9 @@ function alinear(Ra, Ro, w, h) { // desplazamientos pequeños entre la foto de l
     const i = y * w + x; U[i] = l(mx); V[i] = l(my);
   }
   return { U, V };
+}
+function estira({ m, w: W, h: H }, w, h) { // un mapa, a otro tamaño
+  const r = new Float32Array(w * h); for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { const a = Math.min(W - 1.001, Math.max(0, (x + .5) * W / w - .5)), b = Math.min(H - 1.001, Math.max(0, (y + .5) * H / h - .5)), a0 = a | 0, b0 = b | 0, t = a - a0, u = b - b0, d = b0 * W + a0; r[i] = (m[d] * (1 - t) + m[d + 1] * t) * (1 - u) + (m[d + W] * (1 - t) + m[d + W + 1] * t) * u; } return r;
 }
 function mitad(s, w, h) { // reduce a la mitad con filtro 1-4-6-4-1
   const W = (w + 1) >> 1, H = (h + 1) >> 1, t = new Float32Array(W * h), o = new Float32Array(W * H), K = [.0625, .25, .375, .25, .0625];
@@ -114,14 +117,52 @@ const distinto = (u, v, x) => esc(.12, .3, v) * (1 - esc(.5, 1.1, u / (v + 1e-4)
 
 // O: foto original reducida al tamaño de la de la IA; A: la de la IA (RGBA). Devuelve RGBA: la mezcla y, en alfa, cuánto detalle fino de la original admite cada punto
 const SALTO = [.45, 1.05]; // en diafragmas
+// Las personas van aparte: la IA no dibuja nada en ellas. Cada trazo (ojos, gafas, pelo, manos, letras) es el de la foto; de la IA solo entra la luz, que es lo grande y suave.
+// Una sombra dura del sol se reconoce porque la foto tiene ahí un contorno fuerte y la IA nada: ese contorno se quita, pero no se pone otro.
+// o, a: foto e IA en log2, por canales. M: persona (0–1). rostros: { x, y, a, fw }. Devuelve los tres canales y cuánto detalle fino lleva cada punto
+function rellena(X, S, w, h, N) { // alrededor de la persona siguen sus mismos colores, para que el fondo no manche el borde
+  const t = [[w, h]], A = [X.map((v, i) => v * S[i])], B = [S]; for (let k = 0; k < N; k++) { A.push(mitad(A[k], ...t[k])); B.push(mitad(B[k], ...t[k])); t.push([(t[k][0] + 1) >> 1, (t[k][1] + 1) >> 1]); }
+  let a = 0, b = 1e-6; for (let i = 0; i < A[N].length; i++) { a += A[N][i]; b += B[N][i]; } let F = A[N].map((v, i) => { const q = Math.min(1, B[N][i] * 4); return a / b * (1 - q) + (q ? v / B[N][i] * q : 0); });
+  for (let k = N - 1; k >= 0; k--) { const U = doble(F, ...t[k + 1], ...t[k]), q = k ? 3 : 1; F = A[k].map((v, i) => { const b = B[k][i], p = Math.min(1, b * q); return p > .002 ? U[i] + (v / b - U[i]) * p : U[i]; }); } return F;
+}
+const elipse = (c, x, y, a = .5, b = .68) => { const co = Math.cos(c.a), se = Math.sin(c.a), i = x - c.x, j = y - c.y; return Math.hypot((i * co + j * se) / c.fw / a, (j * co - i * se) / c.fw / b); };
+function limpia(o, M, S, w, h, N) { // en el borde del pelo se mezcla el cielo de antes: se le quita, para que no quede un cerco claro o azul
+  const Sf = caja(M, w, h, 3).map(v => 1 - esc(.02, .15, v)), Sp = M.map(v => esc(.25, .5, v)); return o.map(X => { const d = rellena(X, S, w, h, N), f = rellena(X, Sf, w, h, N); return rellena(X.map((v, i) => { const m = M[i]; if (m > .97 || m < .2) return v; const q = Math.log2(Math.max(E, (2 ** v - (1 - m) * 2 ** f[i]) / m)); return Math.max(d[i] - 1.6, Math.min(d[i] + 1, q)); }), Sp, w, h, N); });
+}
+function personas(o, a, w, h, M, MA, rostros, N) {
+  const S = caja(M, w, h, 2).map(v => esc(.8, 1, v)), Sa = MA ? caja(MA, w, h, 2).map((v, i) => S[i] * esc(.7, 1, v)) : S, tam = [[w, h]]; for (let k = 0; k < N; k++) tam.push([(tam[k][0] + 1) >> 1, (tam[k][1] + 1) >> 1]);
+  const capas = X => { const g = [X]; for (let k = 0; k < N; k++) g.push(mitad(g[k], ...tam[k])); return [g.slice(0, -1).map((s, k) => { const u = doble(g[k + 1], ...tam[k + 1], ...tam[k]); return s.map((v, i) => v - u[i]); }), g[N]]; };
+  const lum = c => c[0].map((v, i) => .25 * v + .65 * c[1][i] + .1 * c[2][i]), fo = limpia(o, M, S, w, h, N + 2), fa = a.map(X => rellena(X, Sa, w, h, N + 2)), [LO] = capas(lum(fo)), [LA] = capas(lum(fa)), [RG] = capas(fo[0].map((v, i) => v - fo[1][i])), [BG] = capas(fo[2].map((v, i) => v - fo[1][i])), G = [], den = [];
+  let area = 0; for (const v of M) area += v; const fw = rostros.length ? rostros.map(c => c.fw).sort((p, q) => p - q)[rostros.length >> 1] : Math.sqrt(area) / 3.5, tope = (l, k) => Math.max(0, Math.min(1, Math.log2(Math.max(1, l / 4)) - k + 1));
+  let sombra = null; for (let k = N - 1; k >= 0; k--) {
+    const [x, y] = tam[k], q = x / w, m = x * y, dos = L => caja(caja(L.map(v => v * v), x, y, 2), x, y, 2), eo = dos(LO[k]), ea = dos(LA[k]), er = dos(RG[k]), eb = dos(BG[k]), mu = caja(eo, x, y, 7), viene = k < 3 && doble(sombra, ...tam[k + 1], x, y), so2 = new Float32Array(m), g = new Float32Array(m), d = new Float32Array(m), cuerpo = tope(Math.min(fw * .5, 24), k);
+    for (let i = 0; i < m; i++) { // sombra de sol: un contorno fuerte, del mismo color a los dos lados, que va solo (no es un dibujo que se repite) y que en la foto de la IA no está. Lo demás (letras, manos, costuras) es de la foto y se queda
+      const u = Math.sqrt(Math.max(0, eo[i])) + 1e-4, r = Math.sqrt(Math.max(0, ea[i])) / u, sol = esc(...(k < 3 ? [.1, .22] : [.12, .3]), u) * (1 - esc(.3, .55, r)) * (1 - esc(.25, .45, Math.sqrt(Math.max(0, er[i] + eb[i]) / 2) / u)) * (k < 3 ? Math.min(1, viene[i] * 1.6) * (1 - esc(.6, .85, mu[i] / (eo[i] + 1e-6))) : 1); so2[i] = sol; g[i] = Math.max(mezcla(.75, .45, esc(.35, .8, u)), Math.min(k < 2 ? 1.15 : mezcla(2, 1.15, esc(.15, .3, u)), r)); d[i] = cuerpo * (1 - sol); } // una letra o un dibujo es fino; una sombra se ve también de lejos (nivel 3)
+    sombra = caja(so2, x, y, k < 3 ? 1 : 2);
+    for (const c of rostros) { // la cara, entera: ni un trazo menos. Solo se suaviza el claro y oscuro grande
+      const l = tope(Math.max(c.fw * .12, Math.min(c.fw * .9, 36)), k); if (!l) continue; const X0 = Math.max(0, (c.x - c.fw) * q | 0), X1 = Math.min(x, (c.x + c.fw) * q), Y0 = Math.max(0, (c.y - c.fw) * q | 0), Y1 = Math.min(y, (c.y + c.fw) * q); let so = 1e-6, sa = 0, n = 1;
+      for (let j = Y0; j < Y1; j++) for (let i = X0; i < X1; i++) if (elipse(c, i / q, j / q) < .9) { const t = j * x + i; so += LO[k][t] ** 2; sa += LA[k][t] ** 2; n++; }
+      const palida = 1 - esc(.2, .34, Math.sqrt(so / n)), z = Math.max(mezcla(.9, .6, esc(.1, .3, 2 ** k * 4 / c.fw) * esc(100, 200, c.fw)), Math.min(mezcla(1.1, k ? 2.4 : 1.5, palida), Math.sqrt(sa / so))); // una cara lavada por el sol recupera contraste; una normal se queda como está
+      for (let j = Y0; j < Y1; j++) for (let i = X0; i < X1; i++) { const f = 1 - esc(.85, 1.2, elipse(c, i / q, j / q, .6, .82)), t = j * x + i; if (f > 0) { g[t] += (z - g[t]) * f; d[t] += (l - d[t]) * f; } }
+    }
+    G[k] = caja(g, x, y, 1); den[k] = d;
+  }
+  const sal = fo.map((X, c) => { const [bo] = capas(X), [ba, base] = capas(fa[c]); let r = base; for (let k = N - 1; k >= 0; k--) { r = doble(r, ...tam[k + 1], ...tam[k]); for (let i = 0; i < r.length; i++) { const g = G[k][i], t = g > 1.1 ? 1.1 : g; r[i] += ba[k][i] + (t * bo[k][i] + (g - t) * LO[k][i] - ba[k][i]) * den[k][i]; } } return r; });
+  { // Lo negro sigue negro: junto a una cara muy iluminada, el pelo o la sombra no se aclaran más que la propia cara (quedaría un velo gris)
+    const lo = lum(fo), u = mitad(mitad(lum(sal).map((v, i) => v - lo[i]), w, h), ...tam[1]), [x, y] = tam[2], b = mitad(mitad(lo, w, h), ...tam[1]), p = mitad(mitad(M, w, h), ...tam[1]).map((m, i) => m * 2 ** b[i] + 1e-6), R = Math.max(2, Math.round(fw * .8 / 4)), nu = suave(u.map((v, i) => v * p[i]), x, y, R), de = suave(p, x, y, R);
+    const e = doble(doble(caja(u.map((v, i) => Math.max(0, v - nu[i] / de[i] - .35) * (1 - esc(-7, -6.2, b[i]))), x, y, 1), x, y, ...tam[1]), ...tam[1], w, h); for (const X of sal) for (let i = 0; i < X.length; i++) X[i] -= e[i];
+  }
+  return { sal, fino: G[0].map((v, i) => v * den[0][i]), D: caja(MA ? M.map((v, i) => { const t = .15 + 2 * MA[i]; if (t >= v) return v; const x = i % w, y = i / w | 0; let c = 0; for (const r of rostros) c = Math.max(c, 1 - esc(.8, 1, elipse(r, x, y, 1.3, 1.5))); return Math.min(v, Math.max(t, esc(.7, .92, v) * c)); }) : M, w, h, 1).map(v => esc(.25, .8, v)) };
+}
+const mezcla = (a, b, t) => a + (b - a) * t;
 const ALCANCE = 1.7; // diafragmas que pierde el flash en la esquina más lejana
-export function fundir(O, A, w, h, { niveles = 5, textura = .85, cielo = null, caras = [], ojos = [] } = {}) {
+export function fundir(O, A, w, h, { niveles = 5, textura = .85, cielo = null, caras = [], gente = null, genteIA = null, rostros = [] } = {}) {
   const n = w * h, log = D => [0, 1, 2].map(c => { const r = new Float32Array(n); for (let i = 0; i < n; i++) r[i] = Math.log2(LIN[D[i * 4 + c]] + E); return r; });
   const lum = c => { const r = new Float32Array(n); for (let i = 0; i < n; i++) r[i] = .25 * c[0][i] + .65 * c[1][i] + .1 * c[2][i]; return r; };
   const o = log(O); let a = log(A); const Lo = lum(o);
-  const encaje = encajar(lum(a), Lo, w, h), U0 = new Float32Array(n), V0 = new Float32Array(n), espejo = (v, t) => v < 0 ? -v : v > t - 1 ? 2 * (t - 1) - v : v; let previa = lum(a);
+  const encaje = encajar(lum(a), Lo, w, h), U0 = new Float32Array(n), V0 = new Float32Array(n), espejo = (v, t) => v < 0 ? -v : v > t - 1 ? 2 * (t - 1) - v : v; let previa = lum(a), U, V;
   if (encaje) { const { e, dx, dy } = encaje; for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { U0[i] = espejo((x - w / 2) * e + w / 2 + dx, w) - x; V0[i] = espejo((y - h / 2) * e + h / 2 + dy, h) - y; } previa = mover(previa, U0, V0, w, h); }
-  { const { U, V } = alinear(relieve(previa, w, h), relieve(Lo, w, h), w, h); for (let i = 0; i < n; i++) { U[i] += U0[i]; V[i] += V0[i]; } cabezas(mover(lum(a), U, V, w, h), Lo, U, V, w, h, ojos.filter(c => c.toda)); a = a.map(s => mover(s, U, V, w, h)); }
+  { const f = alinear(relieve(previa, w, h), relieve(Lo, w, h), w, h); U = f.U; V = f.V; for (let i = 0; i < n; i++) { U[i] += U0[i]; V[i] += V0[i]; } cabezas(mover(lum(a), U, V, w, h), Lo, U, V, w, h, rostros.filter(c => c.fw <= 110)); a = a.map(s => mover(s, U, V, w, h)); }
   const tam = [[w, h]], bajar = L => { const g = [L]; for (let k = 0; k < niveles; k++) { const [x, y] = tam[k]; tam[k + 1] ??= [(x + 1) >> 1, (y + 1) >> 1]; g.push(mitad(g[k], x, y)); } return g; };
   const bandas = g => g.slice(0, -1).map((s, k) => { const u = doble(g[k + 1], ...tam[k + 1], ...tam[k]), r = new Float32Array(s.length); for (let i = 0; i < r.length; i++) r[i] = s[i] - u[i]; return r; });
   const gA = bajar(lum(a)), bO = bandas(bajar(Lo)), bA = bandas(gA), peso = [], gan = [];
@@ -134,9 +175,6 @@ export function fundir(O, A, w, h, { niveles = 5, textura = .85, cielo = null, c
   const enCielo = k => { const [x, y] = tam[k], r = new Float32Array(x * y); if (cielo) for (let j = 0, i = 0; j < y; j++) for (let q = 0; q < x; q++, i++) { // el cielo de antes, visto a este tamaño
     const a = Math.min(cielo.w - 1.001, Math.max(0, (q + .5) * cielo.w / x - .5)), b = Math.min(cielo.h - 1.001, Math.max(0, (j + .5) * cielo.h / y - .5)), a0 = a | 0, b0 = b | 0, t = a - a0, u = b - b0, d = b0 * cielo.w + a0, m = cielo.m; r[i] = (m[d] * (1 - t) + m[d + 1] * t) * (1 - u) + (m[d + cielo.w] * (1 - t) + m[d + cielo.w + 1] * t) * u; } return r; };
   const enCaras = k => { const [x, y] = tam[k], q = x / w, r = new Float32Array(x * y); for (const c of caras) { const X = c.x * q, Y = c.y * q, R = c.r * q; for (let j = Math.max(0, Y - R | 0); j < Math.min(y, Y + R); j++) for (let i = Math.max(0, X - R | 0); i < Math.min(x, X + R); i++) r[j * x + i] = Math.max(r[j * x + i], c.peso * (1 - esc(.6, 1, Math.hypot(i - X, j - Y) / R))); } return r; }; // caras pequeñas: la IA las deforma, y ahí manda la foto
-  // Donde la IA cambia unos ojos o unas gafas, y en toda cara pequeña (ahí siempre dibuja otra), manda la foto: de la IA solo queda la luz
-  const franja = k => { const [x, y] = tam[k], q = x / w, r = new Float32Array(x * y), f = new Float32Array(x * y); for (const c of ojos) { if (k > (c.toda ? Math.max(1, Math.min(4, Math.floor(Math.log2(c.fw / 5)))) : 3)) continue;
-    const co = Math.cos(c.a), se = Math.sin(c.a), X = c.x * q, Y = c.y * q, R = c.fw * .8 * q; for (let j = Math.max(0, Y - R | 0); j < Math.min(y, Y + R + 1); j++) for (let i = Math.max(0, X - R | 0); i < Math.min(x, X + R + 1); i++) { const u = ((i - X) * co + (j - Y) * se) / q / c.fw, v = ((j - Y) * co - (i - X) * se) / q / c.fw, m = c.toda ? 1 - esc(.72, 1.05, Math.hypot(u / .42, (v + .03) / .56)) : (1 - esc(.52, .7, Math.abs(u))) * (1 - esc(.17, .3, Math.abs(v))), t = j * x + i; if (m > r[t]) { r[t] = m; f[t] = c.fiel; } } } return [r, f]; };
   // Cables y ramas finas sobre el cielo: la IA los pone unos puntos más allá y saldrían dobles. Alrededor de ellos manda la foto
   const cables = []; if (cielo) {
     const R = Math.max(5, Math.round(w / 110)), c0 = enCielo(0), sol = caja(c0, w, h, R), duro = caja(bO[0].map(v => v * v), w, h, 2), f1 = doble(bO[1], ...tam[1], w, h).map((v, i) => v + bO[0][i]), osc = caja(f1.map(v => Math.min(0, v) ** 2), w, h, R), cla = caja(f1.map(v => Math.max(0, v) ** 2), w, h, R); // solo lo más oscuro que el cielo: una rama al sol ya no brilla con otra luz
@@ -166,19 +204,31 @@ export function fundir(O, A, w, h, { niveles = 5, textura = .85, cielo = null, c
   // Pelos sueltos: de día se ven oscuros sobre el cielo; con el cielo ya negro, se ven porque les llega la misma luz que al pelo de al lado
   const rad = Math.max(3, Math.round(w * .035 / 2)), caido = sube(apagado.map((v, i) => v * (1 - esc(.15, .4, amplio[i]))), 3, 0), cerca = sube(B(T, rad), 1, 0), hilo = new Float32Array(n), hay = caido.some(v => v > .1);
   if (hay) { const d1 = doble(bO[1], x1, y1, w, h); for (let i = 0; i < n; i++) hilo[i] = esc(.12, .7, Math.max(0, -bO[0][i] - .5 * d1[i])) * caido[i] * esc(.06, .3, cerca[i]); }
-  const sal = new Uint8ClampedArray(n * 4), manda = [];
-  for (const c of ojos) { // con el mismo contraste que les ha dejado la luz nueva, y sin las sombras duras del sol
-    let a = 0, b = 0, d = 1e-6, m = 1; const R = c.fw * .5; for (const k of [1, 2, 3]) { const [x, y] = tam[k], q = x / w; for (let j = Math.max(0, (c.y - R * (c.toda ? 1.2 : .4)) * q | 0); j < Math.min(y, (c.y + R * (c.toda ? 1.2 : .4)) * q); j++) for (let i = Math.max(0, (c.x - R) * q | 0); i < Math.min(x, (c.x + R) * q); i++) { const u = bO[k][j * x + i], v = bA[k][j * x + i]; a += u * v; b += v * v; d += u * u; m++; } }
-    c.fiel = c.toda ? Math.max(.6, Math.min(1.6, Math.sqrt(b / d), .4 / Math.sqrt(d / m))) : Math.max(.7, Math.min(1.8, a / d));
+  const sal = new Uint8ClampedArray(n * 4);
+  let R = null, resto = null; {
+    const M = gente ? estira(gente, w, h) : new Float32Array(n); for (const c of rostros) { let s = 0, k = 1e-6; for (let j = -.3; j < .31; j += .1) for (let i = -.3; i < .31; i += .1) { const x = Math.round(c.x + i * c.fw), y = Math.round(c.y + j * c.fw); if (x >= 0 && y >= 0 && x < w && y < h) { s += M[y * w + x]; k++; } } if (s / k > .4) continue; // ya está en la silueta, que es más exacta (de perfil, media cara es fondo)
+      for (let y = Math.max(0, c.y - c.fw | 0); y < Math.min(h, c.y + c.fw); y++) for (let x = Math.max(0, c.x - c.fw | 0); x < Math.min(w, c.x + c.fw); x++) { const v = 1 - esc(.85, 1.05, elipse(c, x, y)); if (v > M[y * w + x]) M[y * w + x] = v; } }
+    let MA = genteIA && mover(estira(genteIA, w, h), U, V, w, h), x0 = w, y0 = h, x1 = 0, y1 = 0, am = 0, jun = 0; for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) if (M[i] > .02) { am += M[i]; if (MA) jun += Math.min(M[i], MA[i]); if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (jun < am * .75) MA = null; // en la foto de la IA no se la distingue bien: no sirve de guía
+    if (am > 60) {
+      x0 = Math.max(0, x0 - 24); y0 = Math.max(0, y0 - 24); x1 = Math.min(w, x1 + 25); y1 = Math.min(h, y1 + 25); const W = x1 - x0, H = y1 - y0, trozo = X => { const r = new Float32Array(W * H); for (let y = 0; y < H; y++) r.set(X.subarray((y + y0) * w + x0, (y + y0) * w + x1), y * W); return r; };
+      R = personas(o.map(trozo), a.map(trozo), W, H, trozo(M), MA && trozo(MA), rostros.map(c => ({ ...c, x: c.x - x0, y: c.y - y0 })), niveles); R.x = x0; R.y = y0; R.w = W; R.h = H;
+      if (MA) { // la IA ha dibujado más pelo o más hombro que en la foto: fuera de la persona, ahí va el fondo de al lado. Lejos de la cabeza, solo si en la foto eso ya era fondo: a la silueta le falta a veces medio zapato
+        const cx1 = tam[1][0], cy1 = tam[1][1], igual = new Float32Array(cx1 * cy1), ju = caja(caja(M, w, h, 1), w, h, 1), ce = caja(M, w, h, Math.max(6, Math.round(Math.sqrt(am) / 14))), T = MA.map((v, i) => Math.max(v, M[i])), S = caja(T, w, h, 5).map(v => 1 - esc(.01, .08, v)); for (let i = 0; i < igual.length; i++) igual[i] = esc(.35, .7, X[i] / (Math.sqrt(Math.max(0, EO[i] * EA[i])) + 1e-3));
+        const ig = doble(igual, cx1, cy1, w, h), Fo = rellena(Lo, S, w, h, niveles + 2), dif = caja(Lo.map((v, i) => Math.abs(v - Fo[i])), w, h, 2), q = caja(MA, w, h, 3).map((v, i) => esc(.03, .25, v) * (1 - esc(.03, .22, ju[i])) * esc(.01, .06, ce[i]) * (1 - ig[i]) * Math.max(1 - esc(.3, .7, dif[i]), ...rostros.map(c => 1 - esc(.8, 1, elipse(c, i % w, i / w | 0, 2.4, 2.2))))); if (q.some(v => v > .2)) resto = { q, f: a.map(X => rellena(X, S, w, h, niveles + 2)) };
+      }
+    }
   }
-  if (ojos.length) for (let k = 0; k < niveles; k++) manda.push(franja(k));
   for (let c = 0; c < 3; c++) {
     const go = bandas(bajar(o[c])), ga = bajar(a[c]), ba = bandas(ga); let r = ga[niveles];
-    for (let k = niveles - 1; k >= 0; k--) { r = doble(r, ...tam[k + 1], ...tam[k]); const [M, FI] = manda[k] ?? []; for (let i = 0; i < r.length; i++) { const v = ba[k][i] + peso[k][i] * (k < 1 ? gan[k][i] * go[k][i] - ba[k][i] : gan[k][i] * bO[k][i] - bA[k][i]); r[i] += M ? v + (FI[i] * go[k][i] - v) * M[i] : v; } }
+    for (let k = niveles - 1; k >= 0; k--) { r = doble(r, ...tam[k + 1], ...tam[k]); for (let i = 0; i < r.length; i++) { const v = ba[k][i] + peso[k][i] * (k < 1 ? gan[k][i] * go[k][i] - ba[k][i] : gan[k][i] * bO[k][i] - bA[k][i]); r[i] += v; } }
+    if (resto) for (let i = 0; i < n; i++) r[i] += (resto.f[c][i] - r[i]) * resto.q[i];
+    if (R) for (let y = 0, j = 0; y < R.h; y++) for (let x = 0, i = (y + R.y) * w + R.x; x < R.w; x++, i++, j++) r[i] += (R.sal[c][j] - r[i]) * R.D[j];
     const vec = hay && sube(B(ga[1].map((v, i) => 2 ** v * T[i]), rad), 1, 0);
     for (let i = 0; i < n; i++) { let v = Math.max(0, 2 ** r[i] - E); if (hay && hilo[i] > 0) v = Math.max(v, v * (1 - hilo[i]) + hilo[i] * 1.2 * vec[i] / (cerca[i] + .02)); sal[i * 4 + c] = 255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055) + .5; }
   }
-  for (let i = 0; i < n; i++) { const v = Math.min(1, peso[0][i] * gan[0][i]); sal[i * 4 + 3] = 255 * (manda[0] ? v + (Math.min(1, manda[0][1][i]) - v) * manda[0][0][i] : v); }
+  for (let i = 0; i < n; i++) sal[i * 4 + 3] = 255 * Math.min(1, peso[0][i] * gan[0][i]) * (resto ? 1 - resto.q[i] : 1);
+  if (R) for (let y = 0, j = 0; y < R.h; y++) for (let x = 0, i = ((y + R.y) * w + R.x) * 4 + 3; x < R.w; x++, i += 4, j++) sal[i] += (255 * Math.min(1, R.fino[j]) - sal[i]) * R.D[j];
   return { fus: sal, encaje, sigue: con ? sigue / con : 1, nuevo, nw: x1, nh: y1 };
 }
 // El flash de un móvil tiene alcance: ilumina el centro y las caras, y se va perdiendo hacia los pies y las esquinas. Lo que ya está oscuro y las luces del fondo no se tocan
@@ -190,4 +240,27 @@ export function alcance(d, w, h, caras) {
   for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
     const g = 2 ** (-ALCANCE * esc(.2, 1, Math.hypot(x - cx, y - cy) / radio) * esc(-6.5, -3.5, M[i])); if (g < .995) for (let c = 0; c < 3; c++) { const v = LIN[d[i * 4 + c]] * g; d[i * 4 + c] = 255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055) + .5; }
   }
+}
+// ¿Sigue siendo la misma persona? Se comparan los trazos de cada cara (ojos, nariz, boca, gafas) con los de la foto, sin mirar la luz. 1 = iguales
+export function parecido(O, S, w, h, rostros, gente) {
+  const L = D => { const r = new Float32Array(w * h); for (let i = 0; i < r.length; i++) r[i] = Math.log2(.25 * LIN[D[i * 4]] + .65 * LIN[D[i * 4 + 1]] + .1 * LIN[D[i * 4 + 2]] + E); return r; }, a = L(O), b = L(S), M = gente && caja(estira(gente, w, h), w, h, 2); // de perfil, media cara es fondo: solo cuenta la persona
+  return rostros.map(c => {
+    const X0 = Math.max(0, c.x - c.fw | 0), Y0 = Math.max(0, c.y - c.fw | 0), W = Math.min(w, Math.ceil(c.x + c.fw)) - X0, H = Math.min(h, Math.ceil(c.y + c.fw)) - Y0; if (W < 8 || H < 8) return 1;
+    const corta = s => { const r = new Float32Array(W * H); for (let y = 0; y < H; y++) r.set(s.subarray((y + Y0) * w + X0, (y + Y0) * w + X0 + W), y * W); return r; }, f = Math.max(1, Math.round(c.fw / 45)), g = Math.max(2, Math.round(c.fw / 9)), m = M ? corta(M).map(v => v > .95 ? 1 : 0) : new Float32Array(W * H).fill(1), mf = f > 1 ? caja(m, W, H, f - 1) : m, mg = suave(m, W, H, g);
+    const trozo = s => { const r = corta(s).map((v, i) => v * m[i]), p = f > 1 ? caja(r, W, H, f - 1) : r, q = suave(r, W, H, g); return p.map((v, i) => m[i] ? v / mf[i] - q[i] / mg[i] : 0); }, u = trozo(a), v = trozo(b);
+    let ab = 0, aa = 1e-6, bb = 1e-6; for (let y = 0, i = 0; y < H; y++) for (let x = 0; x < W; x++, i++) if (elipse(c, x + X0, y + Y0) < .72 && m[i]) { ab += u[i] * v[i]; aa += u[i] ** 2; bb += v[i] ** 2; } return ab / Math.sqrt(aa * bb);
+  });
+}
+// Lo mismo con el cuerpo, a cuadros: qué parte de la ropa, las manos y las piernas conserva su dibujo. Las sombras de sol sí pueden irse, por eso no se pide todo
+export function cuerpoIgual(O, S, w, h, gente) {
+  if (!gente) return 1; const M = estira(gente, w, h), L = D => { const r = new Float32Array(w * h); for (let i = 0; i < r.length; i++) r[i] = Math.log2(.25 * LIN[D[i * 4]] + .65 * LIN[D[i * 4 + 1]] + .1 * LIN[D[i * 4 + 2]] + E); const q = caja(r, w, h, 6); return r.map((v, i) => v - q[i]); }, a = L(O), b = L(S), T = 24; let bien = 0, n = 0;
+  for (let y = 0; y + T <= h; y += T) for (let x = 0; x + T <= w; x += T) {
+    let m = 0, ab = 0, aa = 1e-6, bb = 1e-6; for (let j = y; j < y + T; j++) for (let i = j * w + x, f = i + T; i < f; i++) { m += M[i] > .97; ab += a[i] * b[i]; aa += a[i] ** 2; bb += b[i] ** 2; }
+    if (m < T * T * .9 || aa < T * T * .003) continue; n++; bien += ab / Math.sqrt(aa * bb) > .6; // sin dibujo no hay nada que comparar
+  } return n > 5 ? bien / n : 1;
+}
+// Cuánto se ha quedado en blanco puro y antes no lo estaba: en toda la foto o, peor, en una cara
+export function quemado(O, S, w, h, rostros) {
+  const zona = (x0, y0, x1, y1) => { let a = 0, n = 1; for (let y = Math.max(0, y0 | 0); y < Math.min(h, y1); y++) for (let x = Math.max(0, x0 | 0); x < Math.min(w, x1); x++) { const i = (y * w + x) * 4; n++; a += (Math.min(S[i], S[i + 1], S[i + 2]) > 247) - (Math.min(O[i], O[i + 1], O[i + 2]) > 247); } return a / n; };
+  return Math.max(.6 * zona(0, 0, w, h), ...rostros.map(c => .8 * zona(c.x - c.fw * .4, c.y - c.fw * .4, c.x + c.fw * .4, c.y + c.fw * .4)));
 }

@@ -18,7 +18,7 @@ const guardado = { ver: k => { try { return localStorage.getItem(k); } catch { r
 const clave = new URLSearchParams(location.hash.slice(1)).get('c') || guardado.ver('clave') || ''; if (clave) guardado.poner('clave', clave);
 let permiso = guardado.ver('permiso'), descanso = +guardado.ver('descanso') || 0; // descanso: hasta cuándo se ha acabado lo gratis
 function sinIA(tipo) { // la IA no puede ahora: sigue el móvil solo. El aviso sale una vez
-  if (tipo === 'cuota') { descanso = new Date().setUTCHours(24, 0, 0, 0); guardado.poner('descanso', descanso); avisar('Por hoy se ha acabado la inteligencia artificial gratis. Puedes seguir sin límite con tu móvil, aunque queda menos real. Mañana vuelve sola.'); }
+  if (tipo === 'cuota') { descanso = Math.min(new Date().setUTCHours(24, 0, 0, 0), Date.now() + 72e5); guardado.poner('descanso', descanso); avisar('Por hoy se ha acabado la inteligencia artificial gratis. Puedes seguir sin límite con tu móvil, aunque queda menos real. Vuelve sola, como tarde mañana.'); }
   else if (tipo) descanso = Math.max(descanso, Date.now() + 90000); // sin conexión con ella: no se insiste durante un rato
 }
 const hayIA = () => !!clave && permiso !== 'no' && Date.now() > descanso && navigator.onLine !== false;
