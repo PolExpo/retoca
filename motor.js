@@ -37,7 +37,7 @@ ${CARA}  vec4 f=bic(uFus,v); vec3 z=clamp(log2((fo+E)/(max(bic(uFob,v).rgb,0.)+E
   o=vec4(max((c+E)*exp2(uFuerza*log2((g+E)/(c+E)))-E,0.),1);
 }`;
 const LUZ = CAB + `
-uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara,uOjos[8]; uniform vec3 uBri; uniform float uAmb,uGrano,uDuro; uniform sampler2D uRuidoT;
+uniform sampler2D uFoto,uMasc,uPer,uFon,uF,uB,uIA,uLoc,uSo,uFo,uSn; uniform float uCielo,uFuerza,uBrillo,uCurva,uMl,uAsp,uGan; uniform vec3 uTinS,uSombra,uWb,uBordeI,uBordeD,uVelo,uVeloH; uniform float uHor; uniform sampler2D uFino,uVivo,uTono; uniform vec4 uCaja,uCara,uOjos[8]; uniform vec3 uBri; uniform float uAmb,uGrano,uDuro; uniform sampler2D uRuidoT;
 const float E=.0035;
 ${BIC}void main(){
   vec3 c=texture(uFoto,v).rgb; vec2 k=(v-uCaja.xy)/uCaja.zw;
@@ -47,7 +47,7 @@ ${CARA}  o=vec4(c,1); if(uFuerza<=0.) return;
   vec4 P=texture(uPer,v),D=bic(uFon,v);
   float t=log2(luma(fg)+E)-uMl;
   vec3 d=P.rgb+uBrillo*P.a+uCurva*(t>0.?.12*min(t,1.5):.32*max(t,-3.));
-  vec4 lo=texture(uLoc,v); D.rgb+=clamp(lo.x*(log2(luma(bg)+E)-lo.y),-1.8,1.); d+=clamp(lo.z*(log2(luma(fg)+E)-lo.w),-.8,.8);
+  vec4 lo=texture(uLoc,v); D.rgb+=clamp(lo.x*(log2(luma(bg)+E)-lo.y),-1.8,lo.x<-.4?3.5:1.)*(1.+uTinS); d+=clamp(lo.z*(log2(luma(fg)+E)-lo.w),-.8,.8);
   float corte=clamp((P.g-D.g-1.)*.5,0.,1.); if(corte>0.){ // el fondo queda a oscuras: fuera la línea clara que dejaba en el contorno la luz de antes
     float s=0.; for(int i=0;i<16;i++){ float a=float(i)*.7854,z=i<8?.003:.006; s+=texture(uMasc,v+vec2(cos(a),sin(a)*uAsp)*z).r; }
     fg*=mix(1.,min(1.,1.2*(luma(F)+.002)/(luma(fg)+.002)),corte*uFuerza*smoothstep(.0,.35,1.-s/16.)); }
@@ -244,7 +244,7 @@ export function crearMotor(canvas) {
   };
   const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
   nueva('ruido', gl.LINEAR_MIPMAP_LINEAR, gl.REPEAT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 512, 512, 0, gl.RGBA, gl.UNSIGNED_BYTE, ruidoTex()); gl.generateMipmap(gl.TEXTURE_2D);
-  const CAPAS = ['per', 'fon', 'F', 'B', 'loc', 'so', 'fo', 'sn']; const ojos = new Float32Array(32); let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], velo = [1, 1, 1], veloH = velo, hor = 1, prop = 1, ultCurva; for (const n of ['ia', 'fus', 'fob']) uno(n, [0, 0, 0, 1]); let conIA = 0; uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
+  const CAPAS = ['per', 'fon', 'F', 'B', 'loc', 'so', 'fo', 'sn']; const ojos = new Float32Array(32); let hayCielo = 0, hayLuz = false, ml = 0, gan = 0, wb = [1, 1, 1], tinS = [0, 0, 0], velo = [1, 1, 1], veloH = velo, hor = 1, prop = 1, ultCurva; for (const n of ['ia', 'fus', 'fob']) uno(n, [0, 0, 0, 1]); let conIA = 0; uno('deco', [0, 0, 0, 0]); let hayDeco = 0, cj = [0, 0, 0, 0]; for (const n of ['fino', 'vivo', 'tono']) uno(n, [0, 0, 0, 0]);
   const m = {
     maximo: Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 3072),
     foto(c) { nueva('foto', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D); prop = c.width / c.height; },
@@ -253,7 +253,7 @@ export function crearMotor(canvas) {
       conIA = l?.fus ? 1 : 0; for (const n of ['fus', 'fob']) if (l?.[n]) { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, l.w, l.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, l[n]); } else uno(n, [0, 0, 0, 1]);
       hayLuz = !!l; hayCielo = l?.hayCielo ? img ? 1 : 2 : 0; if (!l) { for (const n of CAPAS) uno(n, [0, 0, 0, 0]); return; }
       for (const n of CAPAS) if (l[n]?.length > 4) datos(n, l.w, l.h, l[n]); else uno(n, l[n] ?? [0, 0, 0, 0]); ml = l.ml; ojos.fill(0); (l.ojos ?? []).forEach((q, i) => ojos.set([q.x, q.y, q.r, q.w ?? 1], i * 4)); gan = l.gan ?? 0; wb = l.wb ?? [1, 1, 1];
-      velo = l.velo ?? [1, 1, 1]; veloH = l.veloH ?? velo; hor = l.horizonte ?? 1; if (!img) return uno('ia', [0, 0, 0, 1]);
+      tinS = l.tinS ?? [0, 0, 0]; velo = l.velo ?? [1, 1, 1]; veloH = l.veloH ?? velo; hor = l.horizonte ?? 1; if (!img) return uno('ia', [0, 0, 0, 1]);
       nueva('ia', gl.LINEAR_MIPMAP_LINEAR); gl.texImage2D(gl.TEXTURE_2D, 0, gl.SRGB8_ALPHA8, gl.RGBA, gl.UNSIGNED_BYTE, img); gl.generateMipmap(gl.TEXTURE_2D);
     },
     cara(r) { cj = r?.caja ?? [0, 0, 0, 0]; if (!r) return; for (const n of ['fino', 'vivo']) { nueva(n); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, r.w, r.h, 0, gl.RGBA, gl.UNSIGNED_BYTE, r[n]); } datos('tono', r.tw, r.th, r.tono); },
@@ -262,7 +262,7 @@ export function crearMotor(canvas) {
     pintar(e, w, h) {
       const c = { ...CAMARA0, ...e.camara }, mk = e.camara?.marco && e.fuerza > 0 ? e.camara.marco : [0, 0, 0, 0], W = Math.round(w / (1 - mk[0] - mk[2])), H = Math.round(h / (1 - mk[1] - mk[3]));
       gl.disable(gl.BLEND);
-      destino('esc', w, h, true); if (conIA) usar(pIA, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uFuerza: e.luz?.fuerza ?? 1, uAsp: w / h, uGrano: e.luz?.grano ?? 0 }, { uFoto: 'foto', uFus: 'fus', uFob: 'fob', uFino: 'fino', uVivo: 'vivo', uTono: 'tono', uRuidoT: 'ruido' }); else usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uAmb: e.luz?.ambiente ?? 0, uBri: e.luz?.brilloPiel ?? [0, 0, 0], 'uOjos[0]': ojos, uGrano: e.luz?.grano ?? 0, uDuro: e.luz?.duro ?? 0, uWb: wb, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uRuidoT: 'ruido', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
+      destino('esc', w, h, true); if (conIA) usar(pIA, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uFuerza: e.luz?.fuerza ?? 1, uAsp: w / h, uGrano: e.luz?.grano ?? 0 }, { uFoto: 'foto', uFus: 'fus', uFob: 'fob', uFino: 'fino', uVivo: 'vivo', uTono: 'tono', uRuidoT: 'ruido' }); else usar(pLuz, { uCaja: e.cara ? cj : [0, 0, 0, 0], uCara: e.cara ?? [0, 0, 0, 0], uCielo: hayCielo, uFuerza: hayLuz ? e.luz?.fuerza ?? 1 : 0, uBrillo: e.luz?.brillo ?? .5, uCurva: e.luz?.curva ?? 1, uMl: ml, uGan: gan, uAsp: w / h, uSombra: e.luz?.sombra ?? [0, 0, 0], uAmb: e.luz?.ambiente ?? 0, uBri: e.luz?.brilloPiel ?? [0, 0, 0], 'uOjos[0]': ojos, uGrano: e.luz?.grano ?? 0, uDuro: e.luz?.duro ?? 0, uWb: wb, uTinS: tinS, uVelo: velo, uVeloH: veloH, uHor: hor, uBordeI: e.luz?.bordeI ?? [0, 0, 0], uBordeD: e.luz?.bordeD ?? [0, 0, 0] }, { uFoto: 'foto', uRuidoT: 'ruido', uMasc: 'masc', uPer: 'per', uFon: 'fon', uF: 'F', uB: 'B', uIA: 'ia', uLoc: 'loc', uSo: 'so', uFo: 'fo', uSn: 'sn', uFino: 'fino', uVivo: 'vivo', uTono: 'tono' }); tri();
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T.esc); gl.generateMipmap(gl.TEXTURE_2D);
       const s = 448 / Math.max(w, h), a = Math.max(8, Math.round(w * s)), b = Math.max(8, Math.round(h * s));
       destino('red', a, b); usar(pRedu, { uUmbral: 0 }, { uT: 'esc' }); tri();

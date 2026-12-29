@@ -3,7 +3,7 @@ import * as ort from './lib/ort.wasm.min.mjs';
 import { escena, iluminar } from './local.js';
 import { caras, retocar } from './cara.js';
 import { quitar } from './borrar.js';
-import { fundir, alcance, nuevos, parecido, cuerpoIgual, quemado } from './fundir.js';
+import { fundir, alcance, nuevos, parecido, cuerpoIgual, quemado, inventado } from './fundir.js';
 import { pedirIA } from './nube.js';
 
 ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
@@ -232,10 +232,10 @@ self.onmessage = ({ data }) => {
           const B = new ImageData(new Uint8ClampedArray(A), w, h), d = B.data; let m = 0; for (let i = 0; i < d.length; i += 16) m += d[i + 1]; m /= d.length / 16; if (m < 70) { const T = Uint8Array.from({ length: 256 }, (_, v) => 255 * (v / 255) ** (m < 35 ? .5 : .7)); for (let i = 0; i < d.length; i++) if ((i & 3) < 3) d[i] = T[d[i]]; }
           const b = await createImageBitmap(B), g = await analizar(b, 384); b.close(); if (g.hay) genteIA = { m: Float32Array.from(g.masc, v => v / 255), w: g.W, h: g.H }; }
         const r = fundir(O, A, w, h, { cielo, caras, gente, genteIA, rostros }), L = mira(nuevos(O, r.fus, w, h)), antes = peor(L, 'mal'), resto = peor(L, 'resto'), p = Math.max(antes, resto); // se mira el resultado, no lo que ha mandado la IA
-        // Cada cara se compara con la de la foto: por debajo de 0,87 resta nota; con 0,7 la foto se rechaza. Y el cuerpo: si cambia más de un tercio, tampoco vale
-        const igual = Math.min(1, ...parecido(O, r.fus, w, h, rostros, gente)), cuerpo = cuerpoIgual(O, r.fus, w, h, gente), persona = puntos(p, r) * Math.max(0, Math.min(1, (igual - .7) * 6)) * Math.max(0, Math.min(1, (cuerpo - .5) * 6)); if (data.flash) alcance(r.fus, w, h, cs.map(({ fw, r }) => ({ x: r.x, y: r.y, fw })));
+        // Cada cara se compara con la de la foto: por debajo de 0,87 resta nota; con 0,7 la foto se rechaza. Lo inventado (pelo) resta desde 0,04; con 0,16 se rechaza. Y el cuerpo: si cambia más de un tercio, tampoco vale
+        const igual = Math.min(1, ...parecido(O, r.fus, w, h, rostros, gente)), cuerpo = cuerpoIgual(O, r.fus, w, h, gente), pelo = inventado(O, A, r.fus, w, h, rostros, gente), persona = puntos(p, r) * Math.max(0, Math.min(1, 1 - (pelo - .04) * 8)) * Math.max(0, Math.min(1, (igual - .7) * 6)) * Math.max(0, Math.min(1, (cuerpo - .5) * 6)); if (data.flash) alcance(r.fus, w, h, cs.map(({ fw, r }) => ({ x: r.x, y: r.y, fw })));
         const fus = new Uint8Array(r.fus.buffer), { claridad, seVe } = aclara(fus, w, h, cs), blanco = quemado(O, fus, w, h, rostros), nota = Math.min(persona, .34 + .5 * seVe) * Math.max(.4, Math.min(1, 1.1 - 5 * blanco)); // caras a oscuras o media foto en blanco: se pide otra
-        postMessage({ id, r: { fus, claridad, nota, ojos: p, antes, resto, igual, cuerpo, seVe, blanco, encaje: r.encaje, sigue: r.sigue, caras: cs.length } }, [fus.buffer]);
+        postMessage({ id, r: { fus, claridad, nota, ojos: p, antes, resto, igual, cuerpo, seVe, blanco, pelo, encaje: r.encaje, sigue: r.sigue, caras: cs.length } }, [fus.buffer]);
       } else if (op === 'cara') {
         const r = await cara(data.bitmap, data.masc); data.bitmap.close();
         postMessage({ id, r }, r ? [r.fino.buffer, r.vivo.buffer, r.tono.buffer] : []);

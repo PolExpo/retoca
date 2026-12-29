@@ -65,7 +65,7 @@ function pintarCielo(q, foto, prop, horizonte, gira) {
 // La luz elegida, lista para el motor: { capa, cielo }
 export async function prepararLuz(L, vista, prop, espejo, pedir) {
   const q = L.q, nuevo = vista.hayCielo && (q.tex || q.cielo) && !(q.gris && vista.azul) && !(q.azul && !vista.azul), [foto, r] = await Promise.all([nuevo && q.tex ? abrir(q.tex) : null, pedir('luz', { q, espejo })]);
-  return { capa: { ...vista, per: r.per, fon: r.fon, sombraA: r.sombraA, espejo: r.espejo, loc: r.loc ?? [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
+  return { capa: { ...vista, per: r.per, fon: r.fon, sombraA: r.sombraA, tinS: r.tinS, espejo: r.espejo, loc: r.loc ?? [-r.plano, -2.4, -r.plano * .4, -2.4], velo: q.velo?.[0], veloH: q.velo?.[1] }, cielo: nuevo ? pintarCielo(q, foto, prop, vista.horizonte, r.gira) : null };
 }
 export const parametros = (L, vista) => { const l = { ...NORMAL, ...(L.g === 'noche' && L.q.cae ? DE_NOCHE : null), ...L.luz }; if (l.sombra && vista) { l.ambiente = vista.sombraA; if (vista.espejo) l.sombra = [-l.sombra[0], l.sombra[1], l.sombra[2]]; } return l; };
 

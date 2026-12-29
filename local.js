@@ -61,6 +61,28 @@ function gafas(P, Rc, Lo, cs, w, h) {
   return toca ? caja(mas, w, h, 1).map((v, i) => Math.max(mas[i], Math.min(1, v * 1.5))) : null;
 }
 
+// La sombra que el sol echa en el suelo no puede seguir ahí de noche. Se busca desde los pies: suelo del mismo material, bastante más oscuro que el de al lado y pegado a la persona.
+// Devuelve cuánta luz le falta (por color), dónde está su contorno (ahí se iguala punto a punto, para que no quede línea) y la claridad del suelo sin sombra
+function sombraSol(o, Lo, P, junto, w, h, extender) {
+  const n = w * h, lib = Float32Array.from(caja(P, w, h, 1), (v, i) => v < .03 && P[i] < .02 && !(junto && junto[i] > .05) ? 1 : 0), cerca = caja(P, w, h, 5), co = o.map(c => c.map(v => Math.log2(v + E))), o1 = o.map(c => caja(c, w, h, 1)), de = (i, a, b) => Math.log2((o1[a][i] + .006) / (o1[b][i] + .006));
+  let ya = h, yb = 0, xa = w, xb = 0; for (let i = 0; i < n; i++) if (P[i] > .9) { const y = i / w | 0, x = i % w; if (y < ya) ya = y; if (y > yb) yb = y; if (x < xa) xa = x; if (x > xb) xb = x; } const al = yb - ya; if (al < h * .12) return null;
+  const y0 = yb - al * .42 | 0, aire = al * .8, zona = Float32Array.from(lib, (v, i) => { const x = i % w; return v && (i / w | 0) > y0 && x > xa - aire && x < xb + aire ? 1 : 0; }), m = []; for (let i = 0; i < n; i += 2) if (zona[i]) m.push(Lo[i]); if (m.length < n * .02) return null;
+  // El suelo al sol: el color y la claridad que más se repiten arriba
+  const L1 = caja(Lo, w, h, 1), alto = mediana(m, 0, .72), a = [], b = []; for (let i = 0; i < n; i += 2) if (zona[i] && Math.abs(Lo[i] - alto) < .35) { a.push(de(i, 0, 1)); b.push(de(i, 2, 1)); } const rg = mediana(a, 0), bg = mediana(b, 0); if (alto < -3.4) return null;
+  const sol = Float32Array.from(zona, (v, i) => v && Math.abs(L1[i] - alto) < .6 && Math.abs(de(i, 0, 1) - rg) < .22 && Math.abs(de(i, 2, 1) - bg) < .3 ? 1 : 0), T = extender(Lo, sol, 4, [4, 12, 36, 110, 260]);
+  let S, fila, azul = -9; for (let vez = 0; vez < 2; vez++) { // la segunda vez ya se sabe cuánto azul tiene la sombra: una bota marrón no es sombra
+    const osc = Float32Array.from(zona, (v, i) => { const d = T[i] - L1[i], u = de(i, 0, 1) - rg, z = de(i, 2, 1) - bg; return v && d > .6 && d < 4.2 && u > -.75 && u < .9 && z > Math.max(-.2, azul - .16) && z < 1.2 ? 1 : 0; }), den = caja(osc, w, h, 1); S = new Float32Array(n); fila = [];
+    for (let i = 0; i < n; i++) if (den[i] > .6 && zona[i] && cerca[i] > .03 && (i / w | 0) > yb - al * .22) { S[i] = 1; fila.push(i); }
+    for (let k = 0; k < fila.length; k++) { const i = fila[k], x = i % w; for (const j of [x ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < n && !S[j] && zona[j] && den[j] > .5) { S[j] = 1; fila.push(j); } }
+    if (fila.length < n * .0015) return null; let toda = 0; for (let i = 0; i < n; i++) if (zona[i] && den[i] > .6) toda++; if (vez && fila.length < toda * .7) return null; /* o se quita entera o no se toca */ azul = mediana(fila.filter((_, k) => k % 3 === 0).map(i => de(i, 2, 1) - bg), 0);
+  }
+  let zt = 0; for (const v of zona) zt += v; if (fila.length > zt * .55) return null;
+  const hondo = fila.filter((_, k) => k % 3 === 0).map(i => T[i] - L1[i]); if (mediana(hondo, 0) < .85) return null;
+  const lleno = caja(S, w, h, 2).map((v, i) => v > .5 && lib[i] ? 1 : S[i]), den2 = caja(lleno, w, h, 2), den3 = caja(lib, w, h, 2), nuc = Float32Array.from(lleno, (v, i) => v && den2[i] > .97 * den3[i] ? 1 : 0), quien = fila.length && nuc.some(v => v) ? nuc : lleno;
+  const M = extender(lleno, lib, 1, [1, 3, 8]).map(v => sube(.3, .7, v)), falta = co.map(c => { const t = extender(c, sol, 4, [4, 12, 36, 110, 260]), u = extender(c, quien, 5, [5, 14, 40]); return t.map((v, i) => Math.max(0, Math.min(4, v - u[i]))); });
+  const ds = caja(sol, w, h, 4), orla = caja(M, w, h, 2).map((v, i) => sube(.02, .22, v) * sube(.985, .8, v) * sube(.03, .15, ds[i])); const cuanto = (j, i) => (falta[j][i] - (.21 * falta[0][i] + .72 * falta[1][i] + .07 * falta[2][i])) / Math.max(.4, .21 * falta[0][i] + .72 * falta[1][i] + .07 * falta[2][i]), tinte = [0, 1, 2].map(j => mediana(fila.filter((_, k) => k % 5 === 0).map(i => cuanto(j, i)), 0)); for (let i = 0; i < n; i++) M[i] *= sube(-.2, .5, T[i] - Lo[i]); return { M, falta, orla: caja(orla, w, h, 1), T, medio: extender(Float32Array.from(Lo, v => 2 ** v), sol, 4, [4, 12, 36, 110, 260]).map(v => Math.log2(v)), tinte }; // el contorno, solo donde al otro lado hay suelo al sol
+}
+
 export function escena(O, P, prof, w, h, cs = []) {
   const n = w * h, o = [0, 1, 2].map(c => Float32Array.from({ length: n }, (_, i) => LIN[O[i * 4 + c]])), Lo = Float32Array.from({ length: n }, (_, i) => Math.log2(E + Y(o[0][i], o[1][i], o[2][i]))), Z = new Float32Array(n);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -84,6 +106,7 @@ export function escena(O, P, prof, w, h, cs = []) {
   const lisas = [8, 11, 14].map(r => sinFinos(Z, w, h, r)), fondo = caja(caja(Float32Array.from(Z, (_, i) => (lisas[0][i] + lisas[1][i] + lisas[2][i]) / 3), w, h, 3), w, h, 3);
   const lejosP = caja(P, w, h, 10), Pz = Float32Array.from(Pf, (v, i) => v && lejosP[i] < .004 ? 1 : 0); // junto a la persona el modelo mezcla su distancia con la del fondo
   const R = [7, 18, 50, 140], per = { x: extender(nx, dentro, 7, R), y: extender(ny, dentro, 7, R), l: extender(Lo, Pp, 2, [2, 8, 30]) }, fon = { x: extender(nx, Pf, 7, R), y: extender(ny, Pf, 7, R), z: extender(fondo, Pz, 1, [1, 6, 24, 90]), l: extender(Lo, Pf, 2, [2, 8, 30]) };
+  const sombra = zona ? sombraSol(o, Lo, P, junto, w, h, extender) : null; if (sombra) fon.l = fon.l.map((v, i) => mezcla(v, sombra.T[i], sombra.M[i]));
   let fijasY = 0; if (zona) for (let i = n - 1; i >= 0; i--) if (zona.Rc[i] && Z[i] < .06) { fijasY = i / w | 0; break; }
   { const f = extender(Z, Float32Array.from(Pf, (v, i) => v && lejosP[i] < .02 ? 1 : 0), 1, [1, 3, 8, 24, 90]); fon.zf = f.map((v, i) => Math.max(v, fon.z[i]));
     if (zona) { const cl = [[], [], []]; for (let i = 0; i < n; i += 5) if (zona.Rc[i]) { cl[0].push(Lo[i]); cl[1].push(Math.log2((o[0][i] + .01) / (o[1][i] + .01))); cl[2].push(Math.log2((o[2][i] + .01) / (o[1][i] + .01))); } const [a, b, c] = cl.map(v => mediana(v, 0)), m1 = caja(Lo, w, h, 8), m2 = caja(Lo.map(v => v * v), w, h, 8); // el cielo que se ve por una rejilla o un ventilador sigue siendo cielo
@@ -134,7 +157,7 @@ export function escena(O, P, prof, w, h, cs = []) {
   [per.azul, per.rojo] = [2, 0].map(c => extender(Float32Array.from(Lo, (_, i) => Math.log2((o[c][i] + .003) / (o[1][i] + .003))), Pp, 3, [3, 8, 24]));
   per.pelo = new Float32Array(n); for (const { P: Q } of cs) { const al = Math.hypot(Q[10][0] - Q[152][0], Q[10][1] - Q[152][1]) + 1, cx = (Q[10][0] + Q[152][0]) / 2, cy = Q[10][1] * .7 + Q[152][1] * .3; for (let y = Math.max(0, cy - al * 2 | 0); y < Math.min(h, cy + al * 2); y++) for (let x = Math.max(0, cx - al * 2 | 0); x < Math.min(w, cx + al * 2); x++) { const d = Math.hypot(x - cx, y - cy) / al, abajo = sube(.75, 1, (y - cy) / al); per.pelo[y * w + x] = Math.max(per.pelo[y * w + x], sube(1.9, 1.5, d) * (1 - abajo) + sube(1.35, 1, d) * abajo); } }
   const liso = materiales(o, per.l, Pp, w, h), R2 = [1, 3, 8, 24]; per.liso = liso ? extender(liso, Pp, 1, R2) : new Float32Array(n);
-  return { w, h, Zp, Zs, dentroCasa: !zona, per, fon, br, claro, calor, cara, piel, falta, tez, palido, pared, deLado, propia, lado: fijas.lado, cielo: junto || null, fijas };
+  return { w, h, Zp, Zs, dentroCasa: !zona, per, fon, br, claro, calor, cara, piel, falta, tez, palido, pared, deLado, propia, lado: fijas.lado, cielo: junto || null, sombra, fijas };
 }
 
 // Separa la ropa, el pelo y la piel por su color y dice qué claridad tendría cada uno con una luz pareja.
@@ -194,5 +217,6 @@ function flash(e, q, { per, fon, b, limpia, junta, frena2, espejo }) {
       suma(fon, i, fl + Math.min(.15, d + F.refilon * e.fon.refilon[i]) + esq + bajo * 1.25, amb[0] + fl * .3, tope + bajo, e.fon.l[i]); const p = e.propia[i]; if (p) for (let j = 0; j < 3; j++) fon[i * 4 + j] = mezcla(fon[i * 4 + j], -.4, p);
       fon[i * 4 + 3] = Math.max(0, Math.min(1, 1 - (z + b) / (Zs + b))); } // lo separado que está de la persona: cuánto se desplaza la sombra
   }
-  return { per, fon, loc, gira: false, plano: 0, sombraA: 2 ** (amb[0] - fl * .7), espejo };
+  if (e.sombra) { const { M, falta, orla, medio } = e.sombra; for (let i = 0; i < n; i++) { const k = .88 * orla[i]; for (let j = 0; j < 3; j++) fon[i * 4 + j] += (1 - k) * M[i] * falta[j][i]; loc[i * 4] = -k; loc[i * 4 + 1] = medio[i] + .16; } }
+  return { per, fon, loc, tinS: e.sombra?.tinte, gira: false, plano: 0, sombraA: 2 ** (amb[0] - fl * .7), espejo };
 }
