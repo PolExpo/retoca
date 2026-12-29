@@ -116,7 +116,7 @@ async function calcularLuz(id, version) { // deja lista esa luz para la foto de 
   const llave = id + version, L = LUCES.find(l => l.id === id), mio = turno; let v = null;
   const hacer = async () => {
     v = await mirarFoto(); if (mio !== turno) return null;
-    if (hayIA()) try { const c = await luzIA(base, L, v.hayCielo ? 'fuera' : 'dentro', version, clave, pedir); return c; } catch (e) {
+    if (hayIA()) try { const c = await luzIA(base, L, v, version, clave, pedir); return c; } catch (e) {
       console.warn('luz', e.tipo ?? e); if (mio !== turno) return null;
       sinIA(e.tipo);
     }

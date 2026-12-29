@@ -146,6 +146,10 @@ export function escena(O, P, prof, w, h, cs = []) {
     const { Rc, So } = zona, vecino = suave(Rc, w, h, 9), e4 = caja(Rc, w, h, 4), p7 = caja(P, w, h, 7), otro = Float32Array.from(e4, (v, i) => P[i] > .5 ? (p7[i] > .96 ? 1 : 0) : v < .02 && P[i] < .02 ? 1 : 0), blando = junto, f = o.map(c => extender(c, otro, 3, [3, 7, 15, 40]));
     const so = fijas.so = new Float32Array(n * 4), fo = fijas.fo = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) { for (let c = 0; c < 3; c++) { so[i * 4 + c] = So[c][i]; fo[i * 4 + c] = f[c][i]; } so[i * 4 + 3] = sube(0, 1, vecino[i] * 14); fo[i * 4 + 3] = blando[i]; }
+    { // cuánta nube hay por ahí, medido en cielo abierto, lejos del pelo: un hueco entre nubes se parece a un pelo suelto y no lo es
+      const orden = (z, f, r) => { for (const [p, m, q] of [[1, w, h], [w, h, w]]) { const t = new Float32Array(n); for (let k = 0; k < q; k++) for (let j = 0; j < m; j++) { let u = z[k * (p === 1 ? w : 1) + j * p]; for (let e = Math.max(0, j - r); e <= Math.min(m - 1, j + r); e++) u = f(u, z[k * (p === 1 ? w : 1) + e * p]); t[k * (p === 1 ? w : 1) + j * p] = u; } z = t; } return z; };
+      const L = orden(orden(orden(orden(Lo, Math.max, 3), Math.min, 3), Math.min, 3), Math.max, 3), V = Float32Array.from(caja(Rc, w, h, 2), (v, i) => v > .98 && lejosP[i] < .02 ? 1 : 0), t = L.map((v, i) => V[i] * v), N = caja(V, w, h, 8), a = caja(t, w, h, 8), b = caja(t.map((v, i) => v * L[i]), w, h, 8), d = extender(Float32Array.from(N, (v, i) => v > .1 ? Math.sqrt(Math.max(0, b[i] / v - (a[i] / v) ** 2)) : 0), V, 6, [6, 20, 60, 160]); // sin las líneas oscuras finas ni los brillos sueltos del pelo
+      const D = suave(d, w, h, 18); for (let i = 0; i < n; i++) fijas.B[i * 4 + 3] = Math.max(d[i], 1.5 * D[i]); }
     const az = []; for (let i = 0; i < n; i += 5) if (Rc[i]) az.push(zona.ce.ro[i]); fijas.azul = mediana(az, 0) > .4; // un cielo nublado también tira algo a azul
     let y1 = 8; for (let i = n - 1; i >= 0; i--) if (Rc[i] && Z[i] < .06) { y1 = Math.max(8, i / w | 0); break; } fijas.hayCielo = 1; fijas.horizonte = y1 / h;
   }
