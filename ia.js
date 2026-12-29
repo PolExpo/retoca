@@ -3,7 +3,8 @@ import * as ort from './lib/ort.wasm.min.mjs';
 import { escena, iluminar } from './local.js';
 import { caras, retocar } from './cara.js';
 import { quitar } from './borrar.js';
-import { fundir, alcance, nuevos, parecido, cuerpoIgual, quemado, inventado } from './fundir.js';
+import { fundir, nuevos, parecido, cuerpoIgual, quemado, inventado } from './fundir.js';
+import { guiar, empaqueta } from './guiar.js';
 import { pedirIA } from './nube.js';
 
 ort.env.wasm.wasmPaths = new URL('./lib/', import.meta.url).href;
@@ -160,6 +161,10 @@ function aclara(d, w, h, cs) {
   if (!n) return { claridad: 1, seVe: 1 }; const g = Math.min(2.1, Math.max(1, .058 / (s / n + 1e-4))), seVe = Math.min(1, s / n * g / .058); if (g < 1.06) return { claridad: 1, seVe }; // seVe: por debajo de 0,5 las caras siguen casi a oscuras
   const T = Uint8Array.from({ length: 256 }, (_, v) => { const q = 1 - (1 - L(v)) ** g; return Math.round(255 * (q <= .0031308 ? q * 12.92 : 1.055 * q ** (1 / 2.4) - .055)); }); for (let i = 0; i < d.length; i++) if ((i & 3) < 3) d[i] = T[d[i]]; return { claridad: +g.toFixed(2), seVe };
 }
+async function siluetaIA(A, w, h) { // dónde ha puesto la IA a las personas: con el fondo muy oscuro se aclara antes de mirar
+  const B = new ImageData(new Uint8ClampedArray(A), w, h), d = B.data; let m = 0; for (let i = 0; i < d.length; i += 16) m += d[i + 1]; m /= d.length / 16; if (m < 70) { const T = Uint8Array.from({ length: 256 }, (_, v) => 255 * (v / 255) ** (m < 35 ? .5 : .7)); for (let i = 0; i < d.length; i++) if ((i & 3) < 3) d[i] = T[d[i]]; }
+  const b = await createImageBitmap(B), g = await analizar(b, 384); b.close(); return g.hay ? { m: Float32Array.from(g.masc, v => v / 255), w: g.W, h: g.H } : null;
+}
 async function carasDe(bitmap, todas) { // dónde está cada cara y sus 478 puntos, con relieve (la tercera medida: negativa, hacia la cámara)
   const W0 = bitmap.width, H0 = bitmap.height, e = Math.min(1.6, 960 / Math.max(W0, H0)), W = mult(W0 * e, 32), H = mult(H0 * e, 32), c = new OffscreenCanvas(W, H), x = c.getContext('2d', { willReadFrequently: true }); x.imageSmoothingQuality = 'high'; x.drawImage(bitmap, 0, 0, W, H);
   const d = x.getImageData(0, 0, W, H).data, n = W * H, t = new Float32Array(3 * n); for (let i = 0; i < n; i++) { t[i] = d[i * 4 + 2]; t[n + i] = d[i * 4 + 1]; t[2 * n + i] = d[i * 4]; }
@@ -220,6 +225,10 @@ self.onmessage = ({ data }) => {
       } else if (op === 'luz') { // la luz elegida, sobre esa misma escena
         const r = iluminar(esc, data.q, data.espejo); r.per = mitad(r.per); r.fon = mitad(r.fon); if (r.loc) r.loc = mitad(r.loc);
         postMessage({ id, r }, [r.per, r.fon, r.loc].filter(Boolean).map(v => v.buffer));
+      } else if (op === 'fundir' && data.guiada) { // de noche: toda la luz es la de la IA y todo el dibujo, el de la foto (guiar.js)
+        const { O, A, w, h } = data, cs = await carasDe(data.bitmap, true).catch(e => { console.error(e); return []; }); data.bitmap.close(); const b = await createImageBitmap(new ImageData(new Uint8ClampedArray(A), w, h)), ca = await carasDe(b, true).catch(e => { console.error(e); return []; }), genteIA = esc?.gente ? await siluetaIA(A, w, h) : null; b.close();
+        const g = guiar(O, A, w, h, { cs, ca, gente: esc?.gente && { m: esc.gente, w: esc.w, h: esc.h }, genteIA, flash: !!data.flash }), { fus, det } = empaqueta(g, w, h), [dr, dg, db] = det.map(mitad), f8 = new Uint8Array(fus.buffer);
+        postMessage({ id, r: { fus: f8, dr, dg, db, nota: g.juez.nota, juez: g.juez, caras: cs.length, encaje: g.encaje } }, [f8.buffer, dr.buffer, dg.buffer, db.buffer]);
       } else if (op === 'fundir') { // une la foto con la luz de la IA y puntúa el resultado, de 0 a 1
         const { O, A, w, h } = data, cs = await carasDe(data.bitmap, true).catch(e => { console.error(e); return []; }), caras = cs.map(({ fw, r }) => ({ x: r.x, y: r.y, r: r.l * .8, peso: Math.max(0, Math.min(1, (190 - fw) / 80)) })).filter(c => c.peso > 0), cielo = esc?.cielo && { m: esc.cielo, w: esc.w, h: esc.h }; data.bitmap.close();
         const rostros = cs.map(({ P, fw, r }) => ({ x: P ? (P[10][0] + P[152][0]) / 2 : r.x, y: P ? (P[10][1] + P[152][1]) / 2 : r.y, a: r.a, fw })), gente = esc?.gente && { m: esc.gente, w: esc.w, h: esc.h };
@@ -228,12 +237,10 @@ self.onmessage = ({ data }) => {
           const media = (v0, v1) => { let s = 0, n = 0; for (let v = v0; v <= v1; v += .03) for (let u = -.62; u <= .62; u += .03) { const X = Math.round((x + fw * (u * co - v * se)) * kx), Y = Math.round((y + fw * (u * se + v * co)) * kx); if (X >= 0 && Y >= 0 && X < m.nw && Y < m.nh && (!gente || gente.m[Math.min(gente.h - 1, Y / m.nh * gente.h | 0) * gente.w + (X / m.nw * gente.w | 0)] > .95)) { s += m.nuevo[Y * m.nw + X]; n++; } } return n ? s / n : 0; };
           return { x, y, a, fw, mal: media(-.24, .24), resto: media(.27, .8) }; // y de los ojos a la barbilla, si es la misma cara
         }), peor = (L, q) => Math.max(0, ...L.map(f => f[q])), puntos = (p, r) => Math.max(0, Math.min(1, 1 - (p - .1) * 6)) * Math.min(1, r.sigue * 4);
-        let genteIA = null; if (gente) { // dónde ha puesto la IA a las personas: con el fondo muy oscuro se aclara antes de mirar
-          const B = new ImageData(new Uint8ClampedArray(A), w, h), d = B.data; let m = 0; for (let i = 0; i < d.length; i += 16) m += d[i + 1]; m /= d.length / 16; if (m < 70) { const T = Uint8Array.from({ length: 256 }, (_, v) => 255 * (v / 255) ** (m < 35 ? .5 : .7)); for (let i = 0; i < d.length; i++) if ((i & 3) < 3) d[i] = T[d[i]]; }
-          const b = await createImageBitmap(B), g = await analizar(b, 384); b.close(); if (g.hay) genteIA = { m: Float32Array.from(g.masc, v => v / 255), w: g.W, h: g.H }; }
+        const genteIA = gente ? await siluetaIA(A, w, h) : null;
         const r = fundir(O, A, w, h, { cielo, caras, gente, genteIA, rostros, calor: data.calor, noche: data.noche }), L = mira(nuevos(O, r.fus, w, h)), antes = peor(L, 'mal'), resto = peor(L, 'resto'), p = Math.max(antes, resto); // se mira el resultado, no lo que ha mandado la IA
         // Cada cara se compara con la de la foto: por debajo de 0,87 resta nota; con 0,7 la foto se rechaza. Lo inventado (pelo) resta desde 0,04; con 0,16 se rechaza. Y el cuerpo: si cambia más de un tercio, tampoco vale
-        const igual = Math.min(1, ...parecido(O, r.fus, w, h, rostros, gente)), cuerpo = cuerpoIgual(O, r.fus, w, h, gente), pelo = inventado(O, A, r.fus, w, h, rostros, gente), persona = puntos(p, r) * Math.max(0, Math.min(1, 1 - (pelo - .04) * 8)) * Math.max(0, Math.min(1, (igual - .7) * 6)) * Math.max(0, Math.min(1, (cuerpo - .5) * 6)); if (data.flash) alcance(r.fus, w, h, cs.map(({ fw, r }) => ({ x: r.x, y: r.y, fw })), r.orillas);
+        const igual = Math.min(1, ...parecido(O, r.fus, w, h, rostros, gente)), cuerpo = cuerpoIgual(O, r.fus, w, h, gente), pelo = inventado(O, A, r.fus, w, h, rostros, gente), persona = puntos(p, r) * Math.max(0, Math.min(1, 1 - (pelo - .04) * 8)) * Math.max(0, Math.min(1, (igual - .7) * 6)) * Math.max(0, Math.min(1, (cuerpo - .5) * 6));
         const orillas = r.orillas; if (orillas) for (const k of ['cie', 'gep', 'gef']) if (orillas[k]) orillas[k] = mitad(orillas[k]); // en coma flotante corta
         const fus = new Uint8Array(r.fus.buffer), { claridad, seVe } = aclara(fus, w, h, cs), blanco = quemado(O, fus, w, h, rostros), nota = Math.min(persona, .34 + .5 * seVe) * Math.max(.4, Math.min(1, 1.1 - 5 * blanco)); // caras a oscuras o media foto en blanco: se pide otra
         postMessage({ id, r: { fus, claridad, nota, ojos: p, antes, resto, igual, cuerpo, seVe, blanco, pelo, encaje: r.encaje, sigue: r.sigue, caras: cs.length, orillas, mancha: r.mancha, vira: r.vira } }, [fus.buffer, ...(orillas ? [orillas.cie, orillas.gep, orillas.gef].filter(Boolean).map(v => v.buffer) : [])]);

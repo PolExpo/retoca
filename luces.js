@@ -84,15 +84,17 @@ async function pedirLuz(base, id, lugar, semilla, clave, grande) {
 // lugar: 'fuera' si se ve cielo, 'dentro' si no (así la IA no se inventa ventanas).
 // Pide la luz, la une con la foto y repasa el resultado. Si ha salido algo que no estaba (unas gafas) o se ha movido la foto, prueba otra vez y se queda con la mejor
 // La foto ya unida y, si se ve cielo, lo necesario para rematar el borde del pelo y de las hojas en la foto grande
+// De noche la luz de la IA se pone entera, sobre el dibujo de la foto (guiar.js); de día se une rincón a rincón (fundir.js), que respeta mejor el cielo
+export const guiadaDe = L => L.g === 'noche';
 export const calorDe = id => CALOR[id], deNoche = L => L.g === 'noche' || L.id === 'crepusculo';
-export function capaIA(u, O, w, h, vista) { const c = { fus: u.fus, fob: new Uint8Array(O.buffer), w, h, ml: 0 }, q = u.orillas; if (q) { const t = [q.w, q.h], v = [vista.w, vista.h]; Object.assign(c, { gep: q.gep, gef: q.gef, F: vista.F, B: vista.B, tam: { cie: t, gep: t, gef: t, so: v, fo: v, F: v, B: v } }, q.cie && vista.so && { cie: q.cie, so: vista.so, fo: vista.fo }); } return c; }
+export function capaIA(u, O, w, h, vista) { const c = { fus: u.fus, fob: new Uint8Array(O.buffer), w, h, ml: 0, ...(u.dr && { dr: u.dr, dg: u.dg, db: u.db }) }, q = u.orillas; if (q) { const t = [q.w, q.h], v = [vista.w, vista.h]; Object.assign(c, { gep: q.gep, gef: q.gef, F: vista.F, B: vista.B, tam: { cie: t, gep: t, gef: t, so: v, fo: v, F: v, B: v } }, q.cie && vista.so && { cie: q.cie, so: vista.so, fo: vista.fo }); } return c; }
 export async function luzIA(base, L, vista, version, clave, pedir) {
-  let mejor = null;
+  let mejor = null; const flash = L.id === 'flash'; let suave = false, otro = false;
   for (let i = 0; i < 3; i++) {
-    let r; try { r = await pedirLuz(base, L.id, vista.hayCielo ? 'fuera' : 'dentro', version * 10 + i, clave, GRANDES.includes(L.id) !== (i === 1)); } catch (e) { if (mejor) break; if (e.tipo === 'ia' && !i) continue; throw e; } // el filtro de Cloudflare rechaza a veces una foto normal: con otro tamaño suele pasar
+    let r; try { r = await pedirLuz(base, flash && suave ? 'flash_suave' : L.id, vista.hayCielo ? 'fuera' : 'dentro', version * 10 + i, clave, flash ? otro : GRANDES.includes(L.id) !== (i === 1)); } catch (e) { if (mejor) break; if (e.tipo === 'ia' && !i) { otro = true; continue; } throw e; } // el filtro de Cloudflare rechaza a veces una foto normal: con otro tamaño suele pasar
     const { w, h } = r, O = dato(lienzo(base, w, h)), A = dato(lienzo(r.img, w, h)), ojos = await createImageBitmap(lienzo(base, w, h)); r.img.close();
-    const u = await pedir('fundir', { O, A, w, h, bitmap: ojos, flash: L.id === 'flash', calor: CALOR[L.id], noche: deNoche(L) }, [A.buffer, ojos]); u.capa = capaIA(u, O, w, h, vista);
-    if (!mejor || u.nota > mejor.nota) mejor = u; if (mejor.nota > .55) break;
+    const u = await pedir('fundir', { O, A, w, h, bitmap: ojos, flash, guiada: guiadaDe(L), calor: CALOR[L.id], noche: deNoche(L) }, [A.buffer, ojos]); u.capa = capaIA(u, O, w, h, vista);
+    if (!mejor || u.nota > mejor.nota) mejor = u; if (mejor.nota > (flash ? .75 : .55)) break; suave = u.juez && (u.juez.quemada > .1 || u.juez.blanco > .05); // si el flash ha quemado la cara o la ropa, la siguiente se pide más suave
   }
   if (mejor.nota < .3) throw new Error('la IA ha cambiado a la persona'); // antes que enseñar a otra persona, la calcula el móvil
   return { capa: mejor.capa, cielo: null };

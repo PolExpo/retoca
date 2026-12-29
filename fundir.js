@@ -50,16 +50,16 @@ function alinear(Ra, Ro, w, h) { // desplazamientos pequeños entre la foto de l
   }
   return { U, V };
 }
-function estira({ m, w: W, h: H }, w, h) { // un mapa, a otro tamaño
+export function estira({ m, w: W, h: H }, w, h) { // un mapa, a otro tamaño
   const r = new Float32Array(w * h); for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) { const a = Math.min(W - 1.001, Math.max(0, (x + .5) * W / w - .5)), b = Math.min(H - 1.001, Math.max(0, (y + .5) * H / h - .5)), a0 = a | 0, b0 = b | 0, t = a - a0, u = b - b0, d = b0 * W + a0; r[i] = (m[d] * (1 - t) + m[d + 1] * t) * (1 - u) + (m[d + W] * (1 - t) + m[d + W + 1] * t) * u; } return r;
 }
-function mitad(s, w, h) { // reduce a la mitad con filtro 1-4-6-4-1
+export function mitad(s, w, h) { // reduce a la mitad con filtro 1-4-6-4-1
   const W = (w + 1) >> 1, H = (h + 1) >> 1, t = new Float32Array(W * h), o = new Float32Array(W * H), K = [.0625, .25, .375, .25, .0625];
   for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) { let a = 0; for (let k = -2; k < 3; k++) a += K[k + 2] * s[y * w + Math.max(0, Math.min(w - 1, x * 2 + k))]; t[y * W + x] = a; }
   for (let y = 0; y < H; y++) for (let k = -2; k < 3; k++) { const f = Math.max(0, Math.min(h - 1, y * 2 + k)) * W, p = K[k + 2]; for (let x = 0; x < W; x++) o[y * W + x] += p * t[f + x]; }
   return o;
 }
-function doble(s, W, H, w, h) { // y vuelve al tamaño de antes
+export function doble(s, W, H, w, h) { // y vuelve al tamaño de antes
   const t = new Float32Array(w * H), o = new Float32Array(w * h), m = (v, n) => v < 0 ? 0 : v >= n ? n - 1 : v;
   for (let y = 0; y < H; y++) for (let x = 0; x < w; x++) { const i = x >> 1, f = y * W; t[y * w + x] = x & 1 ? (s[f + i] + s[f + m(i + 1, W)]) * .5 : s[f + m(i - 1, W)] * .125 + s[f + i] * .75 + s[f + m(i + 1, W)] * .125; }
   for (let y = 0; y < h; y++) { const i = y >> 1, a = m(i - 1, H) * w, b = i * w, c = m(i + 1, H) * w; for (let x = 0; x < w; x++) o[y * w + x] = y & 1 ? (t[b + x] + t[c + x]) * .5 : t[a + x] * .125 + t[b + x] * .75 + t[c + x] * .125; }
@@ -73,7 +73,7 @@ function rumbo(L, x, y) {
   return [caja(c, x, y, 1), caja(s, x, y, 1)];
 }
 // La IA puede mover una cabeza dentro de la foto: cada una se lleva a su sitio (U y V dicen de dónde se coge cada punto)
-function cabezas(L, Lo, U, V, w, h, lista) {
+export function cabezas(L, Lo, U, V, w, h, lista) {
   if (!lista.length) return; const [Ca, Sa] = rumbo(L, w, h), [Co, So] = rumbo(Lo, w, h);
   for (const c of lista) {
     const R = c.fw, P = [], paso = Math.max(1, R / 28), D = Math.max(3, Math.min(16, Math.round(R * .28)));
@@ -86,7 +86,7 @@ function cabezas(L, Lo, U, V, w, h, lista) {
   }
 }
 // La IA a veces devuelve la foto un poco desplazada o ampliada: se busca la posición y el tamaño que mejor encajan con la original
-function encajar(La, Lo, w, h) {
+export function encajar(La, Lo, w, h) {
   let A = La, O = Lo, x = w, y = h, z = 1; while (Math.max(x, y) > 280) { A = mitad(A, x, y); O = mitad(O, x, y); x = (x + 1) >> 1; y = (y + 1) >> 1; z *= 2; }
   const [Ca, Sa] = rumbo(A, x, y), [Co, So] = rumbo(O, x, y), P = [], paso = Math.max(1, Math.sqrt(x * y / 9000)), cx = x / 2, cy = y / 2;
   for (let j = 3; j < y - 3; j += paso) for (let i = 3; i < x - 3; i += paso) { const k = (j | 0) * x + (i | 0); if (Math.hypot(Co[k], So[k]) > .2) P.push(i | 0, j | 0, Co[k], So[k]); }
@@ -302,17 +302,6 @@ function junto(o, a, fin, c0, w, h, M, MA, N, rostros) {
   const gef = pon(Gf, v => v); if (M && c0) { // de noche, unas gafas de perfil contra el cielo no son pelo: ahí vale la unión de siempre
     const y = G => G[0].map((v, i) => .25 * v + .65 * G[1][i] + .1 * G[2][i]), u = mitad(y(Gp), w, h), v = mitad(y(Gf), w, h); for (let i = 0; i < u.length; i++) { let f = 0; for (const c of rostros) { const x = ((i % W) * 2 - c.x) / c.fw, y = ((i / W | 0) * 2 - c.y) / c.fw; f = Math.max(f, (1 - esc(.8, .95, Math.hypot(x, y))) * esc(-.16, -.04, y)); } gef[i * 4 + 3] = f * esc(1.5, 3, u[i] - v[i]); } }
   return { w: W, h: H, cie: cie && pon(cie, v => Math.max(0, 2 ** v - E)), gep, gef };
-}
-// El flash de un móvil tiene alcance: ilumina el centro y las caras, y se va perdiendo hacia los pies y las esquinas. Lo que ya está oscuro y las luces del fondo no se tocan
-export function alcance(d, w, h, caras, bordes) { // los bordes de la persona y el cielo (junto) pierden la misma luz
-  const n = w * h, L = new Float32Array(n), cs = caras.length ? caras : [{ x: w / 2, y: h * .4, fw: 1 }]; let s = 0, cx = 0, cy = 0; for (const c of cs) { s += c.fw; cx += c.x * c.fw; cy += c.y * c.fw; }
-  cx = (cx / s + w / 2) / 2; cy = (cy / s + h / 2) / 2; const radio = Math.hypot(w, h) / 2, q = Math.max(3, Math.round(Math.max(w, h) * .025));
-  for (let i = 0; i < n; i++) L[i] = Math.log2(.25 * LIN[d[i * 4]] + .65 * LIN[d[i * 4 + 1]] + .1 * LIN[d[i * 4 + 2]] + E);
-  const M = caja(caja(L, w, h, q), w, h, q);
-  for (let y = 0, i = 0; y < h; y++) for (let x = 0; x < w; x++, i++) {
-    const e = -ALCANCE * esc(.2, 1, Math.hypot(x - cx, y - cy) / radio) * esc(-6.5, -3.5, M[i]), g = 2 ** e; if (bordes && !(x & 1) && !(y & 1)) { const j = ((y >> 1) * bordes.w + (x >> 1)) * 4; for (let c = 0; c < 3; c++) { bordes.gep[j + c] += e; bordes.gef[j + c] += e; if (bordes.cie) bordes.cie[j + c] *= g; } }
-    if (g < .995) for (let c = 0; c < 3; c++) { const v = LIN[d[i * 4 + c]] * g; d[i * 4 + c] = 255 * (v <= .0031308 ? v * 12.92 : 1.055 * v ** (1 / 2.4) - .055) + .5; }
-  }
 }
 // ¿Sigue siendo la misma persona? Se comparan los trazos de cada cara (ojos, nariz, boca, gafas) con los de la foto, sin mirar la luz. 1 = iguales
 export function parecido(O, S, w, h, rostros, gente) {
